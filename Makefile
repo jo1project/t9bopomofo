@@ -1,4 +1,4 @@
-.PHONY: project test dict
+.PHONY: project test dict ngram
 
 project:
 	xcodegen generate
@@ -8,3 +8,6 @@ test:
 
 dict:
 	python3 Scripts/build-chewing-dict.py
+
+ngram:
+	python3 Scripts/build-ngram.py

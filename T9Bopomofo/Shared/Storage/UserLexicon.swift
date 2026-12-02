@@ -6,20 +6,34 @@ final class UserLexicon: @unchecked Sendable {
     private let freqKey = "user_word_freq_v1"
     private let bigramKey = "user_bigram_v1"
     private let recentKey = "user_recent_commits_v1"
+    private let phrasesKey = "user_phrases_v1"
     private let iCloudKey = "t9_lexicon_snapshot_v1"
 
     private var freq: [String: Int]
     private var bigram: [String: Int]
     private var recent: [String]
+    private var phrases: [String: UserPhrase]
     /// `bigram` regrouped as previous → next word → count. boost() runs for every candidate on
     /// every keystroke and predictions() several times per commit; with the flat "prev\u{1f}word"
     /// keys they concatenated a key per call and scanned all 5k+ bigrams, growing with use.
     private var next: [String: [String: Int]] = [:]
+    /// `phrases` indexed by T9 digits for fast prefix/exact lookup during candidate generation.
+    private var phrasesByT9: [String: [LexiconEntry]] = [:]
+
+    struct UserPhrase: Codable, Hashable, Sendable {
+        let word: String
+        let reading: String
+        let t9: String
+        let tones: String
+        let syllableLengths: String
+        var count: Int
+    }
 
     struct Snapshot: Codable, Equatable {
         var freq: [String: Int]
         var bigram: [String: Int]
         var recent: [String]
+        var phrases: [String: UserPhrase]?
         var exportedAt: Date
     }
 
@@ -28,7 +42,14 @@ final class UserLexicon: @unchecked Sendable {
         freq = defaults.dictionary(forKey: freqKey) as? [String: Int] ?? [:]
         bigram = defaults.dictionary(forKey: bigramKey) as? [String: Int] ?? [:]
         recent = defaults.stringArray(forKey: recentKey) ?? []
+        if let data = defaults.data(forKey: phrasesKey),
+           let decoded = try? JSONDecoder().decode([String: UserPhrase].self, from: data) {
+            phrases = decoded
+        } else {
+            phrases = [:]
+        }
         rebuildNext()
+        rebuildPhrasesByT9()
         // Pull iCloud copy if local empty and auto-backup on
         if freq.isEmpty, AppSettings.shared.iCloudAutoBackup {
             _ = restoreFromiCloud(merge: false)
@@ -49,6 +70,35 @@ final class UserLexicon: @unchecked Sendable {
         scheduleFlush()
     }
 
+    /// Saves a multi-syllable user phrase assembled from consecutive partial selections
+    /// (e.g. picking 好 then 早 for ㄏㄠˇ ㄗㄠˇ -> "好早"), so future inputs surface it directly.
+    func recordPhrase(word: String, reading: String, previous: String?) {
+        guard word.count >= 2, word.count <= 12, !reading.isEmpty else { return }
+        let (t9, tones, syllableLengths) = SyllableCodec.encodeReading(reading)
+        guard !t9.isEmpty else { return }
+        let key = word + "\u{1f}" + reading
+        if var existing = phrases[key] {
+            existing.count += 1
+            phrases[key] = existing
+        } else {
+            phrases[key] = UserPhrase(
+                word: word,
+                reading: reading,
+                t9: t9,
+                tones: tones,
+                syllableLengths: syllableLengths,
+                count: 1
+            )
+        }
+        if phrases.count > Self.maxPhrases + Self.maxPhrases / 4 {
+            phrases = Dictionary(
+                uniqueKeysWithValues: phrases.sorted { $0.value.count > $1.value.count }.prefix(Self.maxPhrases).map { ($0.key, $0.value) }
+            )
+        }
+        rebuildPhrasesByT9()
+        recordCommit(word, previous: previous)
+    }
+
     private func rebuildNext() {
         next = [:]
         for (key, count) in bigram {
@@ -57,11 +107,46 @@ final class UserLexicon: @unchecked Sendable {
         }
     }
 
+    private func rebuildPhrasesByT9() {
+        var grouped: [String: [LexiconEntry]] = [:]
+        for phrase in phrases.values {
+            let weight = min(200_000, 30_000 + phrase.count * 10_000)
+            let entry = LexiconEntry(
+                word: phrase.word,
+                reading: phrase.reading,
+                t9: phrase.t9,
+                tones: phrase.tones,
+                syllableLengths: phrase.syllableLengths,
+                weight: weight
+            )
+            grouped[phrase.t9, default: []].append(entry)
+        }
+        phrasesByT9 = grouped.mapValues { $0.sorted { $0.weight > $1.weight } }
+    }
+
+    func phrases(forPrefixOf digits: String, maxSpan: Int = 12) -> [(span: String, entries: [LexiconEntry])] {
+        guard !digits.isEmpty, !phrasesByT9.isEmpty else { return [] }
+        var out: [(String, [LexiconEntry])] = []
+        let upper = min(maxSpan, digits.count)
+        for len in 1...upper {
+            let span = String(digits.prefix(len))
+            if let hits = phrasesByT9[span], !hits.isEmpty {
+                out.append((span, hits))
+            }
+        }
+        return out
+    }
+
+    func phrases(exact digits: String) -> [LexiconEntry] {
+        phrasesByT9[digits] ?? []
+    }
+
     // Measured (Scripts/bench_baseline_main.swift): a commit rewrote both whole dictionaries into
     // UserDefaults, 4ms at 2k entries, 47ms at 10k, 370ms at 50k; the iCloud snapshot passed its
     // ~1MB KVS limit around 30k entries. Bounded size + one write after typing goes idle fixes both.
     private static let maxFreq = 3_000
     private static let maxBigram = 5_000
+    private static let maxPhrases = 1_000
     private var flushWork: DispatchWorkItem?
 
     /// Keeps the highest-count entries. Only sorts once 25% over `max`, so a full dictionary
@@ -99,10 +184,13 @@ final class UserLexicon: @unchecked Sendable {
         let snap = makeSnapshot()
         let backup = AppSettings.shared.iCloudAutoBackup
         let job = { [defaults = self.defaults, freqKey = self.freqKey, bigramKey = self.bigramKey,
-                     recentKey = self.recentKey, iCloudKey = self.iCloudKey] in
+                     recentKey = self.recentKey, phrasesKey = self.phrasesKey, iCloudKey = self.iCloudKey] in
             defaults.set(snap.freq, forKey: freqKey)
             defaults.set(snap.bigram, forKey: bigramKey)
             defaults.set(snap.recent, forKey: recentKey)
+            if let p = snap.phrases, let pData = try? JSONEncoder().encode(p) {
+                defaults.set(pData, forKey: phrasesKey)
+            }
             if backup, let data = try? JSONEncoder().encode(snap) {
                 let store = NSUbiquitousKeyValueStore.default
                 store.set(data, forKey: iCloudKey)
@@ -128,6 +216,12 @@ final class UserLexicon: @unchecked Sendable {
         return score
     }
 
+    /// Bigram-only transition boost between adjacent words in a segmented phrase.
+    func bigramBoost(previous: String?, word: String) -> Double {
+        guard let previous, !previous.isEmpty, let count = next[previous]?[word] else { return 0 }
+        return 30_000 * sqrt(Double(count))
+    }
+
     /// Predictions after a committed word.
     func predictions(after word: String, limit: Int = 6) -> [String] {
         guard let followers = next[word] else { return [] }
@@ -135,13 +229,13 @@ final class UserLexicon: @unchecked Sendable {
     }
 
     var statsSummary: String {
-        "詞頻 \(freq.count) · 搭配 \(bigram.count) · 最近 \(recent.count)"
+        "詞頻 \(freq.count) · 搭配 \(bigram.count) · 自造詞 \(phrases.count) · 最近 \(recent.count)"
     }
 
     // MARK: - File backup
 
     func makeSnapshot() -> Snapshot {
-        Snapshot(freq: freq, bigram: bigram, recent: recent, exportedAt: Date())
+        Snapshot(freq: freq, bigram: bigram, recent: recent, phrases: phrases, exportedAt: Date())
     }
 
     func exportJSON() throws -> Data {
@@ -163,15 +257,33 @@ final class UserLexicon: @unchecked Sendable {
             for (k, v) in snapshot.bigram {
                 bigram[k, default: 0] = max(bigram[k, default: 0], v)
             }
+            if let snapPhrases = snapshot.phrases {
+                for (k, v) in snapPhrases {
+                    if let existing = phrases[k] {
+                        var merged = existing
+                        merged.count = max(existing.count, v.count)
+                        phrases[k] = merged
+                    } else {
+                        phrases[k] = v
+                    }
+                }
+            }
             recent = Array((snapshot.recent + recent).suffix(64))
         } else {
             freq = snapshot.freq
             bigram = snapshot.bigram
             recent = snapshot.recent
+            phrases = snapshot.phrases ?? [:]
         }
         Self.prune(&freq, max: Self.maxFreq)
         Self.prune(&bigram, max: Self.maxBigram)
+        if phrases.count > Self.maxPhrases + Self.maxPhrases / 4 {
+            phrases = Dictionary(
+                uniqueKeysWithValues: phrases.sorted { $0.value.count > $1.value.count }.prefix(Self.maxPhrases).map { ($0.key, $0.value) }
+            )
+        }
         rebuildNext()
+        rebuildPhrasesByT9()
         persist()
     }
 
@@ -202,5 +314,8 @@ final class UserLexicon: @unchecked Sendable {
         defaults.set(freq, forKey: freqKey)
         defaults.set(bigram, forKey: bigramKey)
         defaults.set(recent, forKey: recentKey)
+        if let pData = try? JSONEncoder().encode(phrases) {
+            defaults.set(pData, forKey: phrasesKey)
+        }
     }
 }

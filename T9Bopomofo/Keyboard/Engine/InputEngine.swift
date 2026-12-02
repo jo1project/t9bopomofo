@@ -14,6 +14,7 @@ final class InputEngine: ObservableObject {
 
     private let lexicon = DictionaryLoader()
     private let userLexicon: UserLexicon
+    private var ngram: MappedNGram?
     /// Each tone key press, tagged with `composingDigits.count` at the moment it was pressed —
     /// lets tone scoring match a press to the exact syllable it was meant for (by digit
     /// position) instead of assuming presses arrive in strict per-syllable left-to-right order.
@@ -27,6 +28,7 @@ final class InputEngine: ObservableObject {
     /// the remaining input — the consumed buffer comes back and the caller deletes the text.
     private struct CommittedChunk {
         let text: String
+        let reading: String
         let digits: String
         let toneMarks: [(digits: Int, tone: Character)]
         let exactTokens: [Int: Character]
@@ -58,6 +60,7 @@ final class InputEngine: ObservableObject {
     /// DictionaryLoader.loadFromBundle() just memory-maps lexicon.bin — nothing is decoded
     /// until a query reads a bucket — so this is cheap enough to call synchronously here.
     func prepare(bundle: Bundle = .main) {
+        ngram = MappedNGram.loadFromBundle(bundle: bundle)
         if (try? lexicon.loadFromBundle(bundle: bundle)) == nil {
             let fm = FileManager.default
             let dirs = [
@@ -66,6 +69,9 @@ final class InputEngine: ObservableObject {
                 URL(fileURLWithPath: "../../Resources/chewing"),
             ]
             for dir in dirs where fm.fileExists(atPath: dir.path) {
+                if ngram == nil {
+                    ngram = MappedNGram(url: dir.appendingPathComponent("ngram.bin"))
+                }
                 let urls = ["taiwan_phrases.dict.yaml", "chewing_base.dict.yaml"]
                     .map { dir.appendingPathComponent($0) }
                     .filter { fm.fileExists(atPath: $0.path) }
@@ -165,7 +171,16 @@ final class InputEngine: ObservableObject {
         if candidate.coverage > 0, candidate.coverage < composingDigits.count {
             return commitPartial(candidate)
         }
-        return commitSuggestion(candidate.text)
+        var learnedPhrase: (word: String, reading: String)?
+        if candidate.coverage > 0, !committedChunks.isEmpty, !candidate.reading.isEmpty {
+            let chunkReadings = committedChunks.map(\.reading)
+            if chunkReadings.allSatisfy({ !$0.isEmpty }) {
+                let fullWord = committedChunks.map(\.text).joined() + candidate.text
+                let fullReading = (chunkReadings + [candidate.reading]).joined(separator: " ")
+                learnedPhrase = (fullWord, fullReading)
+            }
+        }
+        return commitSuggestion(candidate.text, learnedPhrase: learnedPhrase)
     }
 
     /// Commits a candidate that covers only the first `coverage` digits of the buffer: the
@@ -193,6 +208,7 @@ final class InputEngine: ObservableObject {
 
         committedChunks.append(CommittedChunk(
             text: candidate.text,
+            reading: candidate.reading,
             digits: consumedDigits,
             toneMarks: consumedMarks,
             exactTokens: consumedTokens
@@ -213,8 +229,15 @@ final class InputEngine: ObservableObject {
     /// Writes pending user-dictionary changes; the keyboard is going away.
     func flushUserLexicon() { userLexicon.flush() }
 
-    private func commitSuggestion(_ text: String) -> String {
+    private func commitSuggestion(_ text: String, learnedPhrase: (word: String, reading: String)? = nil) -> String {
         guard !text.isEmpty else { return "" }
+        if let learnedPhrase {
+            userLexicon.recordPhrase(
+                word: learnedPhrase.word,
+                reading: learnedPhrase.reading,
+                previous: runBaseCommitted.isEmpty ? nil : runBaseCommitted
+            )
+        }
         userLexicon.recordCommit(text, previous: lastCommitted.isEmpty ? nil : lastCommitted)
         lastCommitted = text
         lastPredictionContext = text
@@ -363,7 +386,8 @@ final class InputEngine: ObservableObject {
         // string-building allocations per keystroke.
         var fullHits: [(entry: LexiconEntry, score: Double, boost: Double)] = []
         var partialHits: [(entry: LexiconEntry, coverage: Int, score: Double, boost: Double)] = []
-        for (span, entries) in lexicon.prefixSpans(of: digits) {
+        let allSpans = userLexicon.phrases(forPrefixOf: digits) + lexicon.prefixSpans(of: digits)
+        for (span, entries) in allSpans {
             let coverage = span.utf8.count
             for e in entries where !violatesExactTokens(e.reading) {
                 // Boost is kept separate from the total score: T9SortFilter uses it to
@@ -413,11 +437,22 @@ final class InputEngine: ObservableObject {
             ))
         }
 
-        // Tone-aware beam: without it the segmenter pruned the right first word (想 in 想一下)
-        // before the tone keys could rescue it, so long input only showed partial spans.
-        let paths = PhraseSegmenter.nBest(digits: digits, lexicon: lexicon, limit: 8) { e, start in
-            toneScore(tones: e.tones, syllableLengths: e.syllableLengths, offset: start)
-        }
+        // Tone-aware + N-gram beam: combines static 2-gram/3-gram transitions and user bigrams
+        // so natural collocations survive beam pruning and rank above random homophone chops.
+        let paths = PhraseSegmenter.nBest(
+            digits: digits,
+            lexicon: lexicon,
+            limit: 8,
+            initialPrev: prev,
+            extraEntries: { span in userLexicon.phrases(exact: span) },
+            transitionBonus: { [ngram, userLexicon] prev2, prev1, curr in
+                (ngram?.score(prev2: prev2, prev1: prev1, word: curr) ?? 0)
+                    + userLexicon.bigramBoost(previous: prev1, word: curr)
+            },
+            bonus: { e, start in
+                toneScore(tones: e.tones, syllableLengths: e.syllableLengths, offset: start)
+            }
+        )
         for (pi, path) in paths.enumerated() {
             let toneBonus = toneScore(tones: path.tones, syllableLengths: path.syllableLengths)
             // Proportional (not flat) penalty: libchewing single-char weights can be ~10x a real
@@ -433,14 +468,14 @@ final class InputEngine: ObservableObject {
                     id: "seg-\(pi)-\(path.text)",
                     text: path.text,
                     reading: path.reading,
-                    score: Double(path.weight) + toneBonus + pathBoost - segPenalty,
+                    score: Double(path.weight) + toneBonus + path.transitionBonus + pathBoost - segPenalty,
                     source: .exact,
                     coverage: digits.count
                 ),
                 coverage: digits.count,
                 fullCoverage: true,
                 orphanTone: false,
-                userBoost: pathBoost
+                userBoost: pathBoost + path.transitionBonus
             )
             if !violatesExactTokens(path.reading) { items.append(pathItem) }
             if path.count > 1, let first = path.entries.first, !violatesExactTokens(first.reading) {

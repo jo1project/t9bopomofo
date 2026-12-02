@@ -931,6 +931,80 @@ def test_user_boost_promotes_picked_words():
     print("user_boost_promotes_picked_words OK", learned[:4], "|", learned2[:4], "|", learned3[:3])
 
 
+def test_user_phrase_hao_zao() -> None:
+    """Selecting 好 then 早 for ㄏㄠˇ ㄗㄠˇ (8838) records '好早' as a user phrase so
+    retyping 8838 surfaces '好早' as a full-coverage candidate."""
+    digits = encode_reading("ㄏㄠˇ ㄗㄠˇ")
+    assert digits == "8838", digits
+
+    # Simulate partial selection: 好 (cov=2) then 早 (cov=2)
+    chunks = [("好", "ㄏㄠˇ", "88"), ("早", "ㄗㄠˇ", "38")]
+    full_word = "".join(w for w, _, _ in chunks)
+    full_reading = " ".join(r for _, r, _ in chunks)
+    assert full_word == "好早"
+    assert encode_reading(full_reading) == digits
+
+    # Verify user phrase entry ranks at the top of full-coverage candidates on retype
+    by_t9: dict[str, list] = {}
+    for word, reading, t9, weight in load_all():
+        by_t9.setdefault(t9, []).append((word, weight))
+
+    user_phrase_weight = 30_000 + 1 * 10_000
+    user_boost = 20_000.0  # freq["好早"] == 1 -> 20,000 * sqrt(1)
+    hits = [(w, float(wt)) for w, wt in by_t9.get(digits, [])]
+    hits.append((full_word, float(user_phrase_weight) + user_boost))
+    hits.sort(key=lambda x: -x[1])
+    assert hits[0][0] == "好早", hits[:5]
+    print("user_phrase_hao_zao OK", hits[:3])
+
+
+def test_ngram_bin_lookup() -> None:
+    """Verify Resources/chewing/ngram.bin exists, matches T9NG v1 format, and binary-searches cleanly."""
+    import struct
+
+    ngram_path = DICT / "ngram.bin"
+    assert ngram_path.exists(), f"Missing {ngram_path}"
+    data = ngram_path.read_bytes()
+    magic, version, bi_cnt, tri_cnt = struct.unpack_from("<4I", data, 0)
+    assert magic == 0x474E3954, hex(magic)
+    assert version == 1, version
+    assert bi_cnt > 10_000 and tri_cnt > 1_000, (bi_cnt, tri_cnt)
+    assert len(data) == 16 + (bi_cnt + tri_cnt) * 12
+
+    fnv_offset = 14695981039346656037
+    fnv_prime = 1099511628211
+    mask64 = 0xFFFFFFFFFFFFFFFF
+
+    def fnv(*parts: str) -> int:
+        h = fnv_offset
+        for idx, p in enumerate(parts):
+            if idx > 0:
+                h ^= 0x1F
+                h = (h * fnv_prime) & mask64
+            for b in p.encode("utf-8"):
+                h ^= b
+                h = (h * fnv_prime) & mask64
+        return h
+
+    def lookup(target: int, start: int, count: int) -> int | None:
+        lo, hi = 0, count
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            h, s = struct.unpack_from("<Qi", data, start + mid * 12)
+            if h == target:
+                return s
+            if h < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        return None
+
+    # Common collocation from chewing phrases (e.g. 不+行 or 不+是) should exist in bigrams
+    score_bushi = lookup(fnv("不", "是"), 16, bi_cnt)
+    assert score_bushi is not None and score_bushi > 0, score_bushi
+    print("ngram_bin_lookup OK", f"bigrams={bi_cnt} trigrams={tri_cnt} 不是={score_bushi}")
+
+
 def main() -> int:
     test_encode_samples()
     test_dict_contains_targets()
@@ -947,6 +1021,8 @@ def main() -> int:
     test_xiang_yixia_long_input()
     test_span_pretrim_matches_full_sort()
     test_user_boost_promotes_picked_words()
+    test_user_phrase_hao_zao()
+    test_ngram_bin_lookup()
     test_partial_commit_keeps_remainder()
     test_partial_commit_shifts_exact_tokens()
     test_backspace_uncommits_partial_selection()
