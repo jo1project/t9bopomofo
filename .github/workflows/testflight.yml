@@ -89,12 +89,14 @@ jobs:
 
       - name: Increment build number
         run: |
-          # Read current build from project.yml BASE settings
+          # Read current marketing version and build from project.yml BASE settings
+          VERSION=$(grep "MARKETING_VERSION:" project.yml | head -1 | awk '{print $2}' | tr -d '"')
           CURRENT=$(grep "CURRENT_PROJECT_VERSION:" project.yml | head -1 | awk '{print $2}' | tr -d '"')
 
           # Increment
           NEW=$((CURRENT + 1))
 
+          echo "Marketing version: $VERSION"
           echo "Current build in project.yml: $CURRENT"
           echo "New build: $NEW"
 
@@ -103,12 +105,12 @@ jobs:
 
           # Update Info.plist files
           plutil -replace CFBundleVersion -string "$NEW" T9Bopomofo/App/Info.plist
-          plutil -replace CFBundleShortVersionString -string "1.0.5" T9Bopomofo/App/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$VERSION" T9Bopomofo/App/Info.plist
 
           plutil -replace CFBundleVersion -string "$NEW" T9Bopomofo/Keyboard/Info.plist
-          plutil -replace CFBundleShortVersionString -string "1.0.5" T9Bopomofo/Keyboard/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$VERSION" T9Bopomofo/Keyboard/Info.plist
 
-          echo "✓ Version 1.0.5 ($NEW)"
+          echo "✓ Version $VERSION ($NEW)"
 
       - name: Build and Archive
         run: |
