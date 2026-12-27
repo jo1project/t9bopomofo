@@ -25,6 +25,8 @@ targets:
     sources:
       - path: T9Bopomofo/App
       - path: T9Bopomofo/Shared
+      - path: Resources/fonts/T9PixelKeys.ttf
+        buildPhase: resources
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.jo1project.t9bopomofo
       TARGETED_DEVICE_FAMILY: "1"  # target level: XcodeGen's iOS preset otherwise sets "1,2" here
@@ -49,6 +51,8 @@ targets:
     sources:
       - path: T9Bopomofo/Keyboard
       - path: T9Bopomofo/Shared
+      - path: Resources/fonts/T9PixelKeys.ttf
+        buildPhase: resources
       - path: Resources/chewing
         buildPhase: resources
         type: folder
@@ -105,12 +109,15 @@ targets:
       CURRENT_PROJECT_VERSION: "98"
     dependencies:
       - sdk: CoreFoundation.framework
+      - sdk: CoreText.framework
       - sdk: Security.framework
       - sdk: UIKit.framework
     info:
       path: T9Bopomofo/Keyboard/Info.plist
       properties:
         CFBundleDisplayName: Jo一個T9注音
+        UIAppFonts:
+          - T9PixelKeys.ttf
         NSExtension:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
           NSExtensionPointIdentifier: com.apple.keyboard-service

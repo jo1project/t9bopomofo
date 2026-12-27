@@ -21,6 +21,7 @@ final class AppSettings: @unchecked Sendable {
         static let fuzzyNeighborEnabled = "settings_fuzzy_neighbor_v1"
         static let hapticsEnabled = "settings_haptics_v1"
         static let soundsEnabled = "settings_sounds_v1"
+        static let keyboardTheme = "settings_keyboard_theme_v1"
     }
 
     private struct FilePayload: Codable {
@@ -32,10 +33,11 @@ final class AppSettings: @unchecked Sendable {
         var fuzzyNeighborEnabled: Bool
         var hapticsEnabled: Bool
         var soundsEnabled: Bool
+        var keyboardTheme: String
 
         enum CodingKeys: String, CodingKey {
             case llmEnabled, llmBaseURL, llmAPIKey, llmModel, iCloudAutoBackup
-            case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled
+            case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled, keyboardTheme
         }
 
         init(
@@ -46,7 +48,8 @@ final class AppSettings: @unchecked Sendable {
             iCloudAutoBackup: Bool,
             fuzzyNeighborEnabled: Bool,
             hapticsEnabled: Bool,
-            soundsEnabled: Bool
+            soundsEnabled: Bool,
+            keyboardTheme: String
         ) {
             self.llmEnabled = llmEnabled
             self.llmBaseURL = llmBaseURL
@@ -56,6 +59,7 @@ final class AppSettings: @unchecked Sendable {
             self.fuzzyNeighborEnabled = fuzzyNeighborEnabled
             self.hapticsEnabled = hapticsEnabled
             self.soundsEnabled = soundsEnabled
+            self.keyboardTheme = keyboardTheme
         }
 
         init(from decoder: Decoder) throws {
@@ -68,6 +72,7 @@ final class AppSettings: @unchecked Sendable {
             fuzzyNeighborEnabled = try c.decodeIfPresent(Bool.self, forKey: .fuzzyNeighborEnabled) ?? true
             hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
             soundsEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundsEnabled) ?? true
+            keyboardTheme = try c.decodeIfPresent(String.self, forKey: .keyboardTheme) ?? KeyboardTheme.classic.rawValue
         }
     }
 
@@ -200,6 +205,21 @@ final class AppSettings: @unchecked Sendable {
         set { update { $0.soundsEnabled = newValue } }
     }
 
+    var keyboardTheme: KeyboardTheme {
+        get {
+            reloadFromDiskIfNeeded()
+            if let fileCache, let theme = KeyboardTheme(rawValue: fileCache.keyboardTheme) {
+                return theme
+            }
+            if let raw = defaults.string(forKey: Key.keyboardTheme),
+               let theme = KeyboardTheme(rawValue: raw) {
+                return theme
+            }
+            return .classic
+        }
+        set { update { $0.keyboardTheme = newValue.rawValue } }
+    }
+
     var canUseLLM: Bool {
         llmEnabled && hasUsableAPIKey
     }
@@ -248,6 +268,7 @@ final class AppSettings: @unchecked Sendable {
             defaults.set(payload.fuzzyNeighborEnabled, forKey: Key.fuzzyNeighborEnabled)
             defaults.set(payload.hapticsEnabled, forKey: Key.hapticsEnabled)
             defaults.set(payload.soundsEnabled, forKey: Key.soundsEnabled)
+            defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
             // Migrate key from file into Keychain once.
             if payload.llmAPIKey != "•keychain•", !payload.llmAPIKey.isEmpty,
                KeychainStore.get(account: apiKeyAccount) == nil {
@@ -295,7 +316,8 @@ final class AppSettings: @unchecked Sendable {
             hapticsEnabled: defaults.object(forKey: Key.hapticsEnabled) == nil
                 ? true : defaults.bool(forKey: Key.hapticsEnabled),
             soundsEnabled: defaults.object(forKey: Key.soundsEnabled) == nil
-                ? true : defaults.bool(forKey: Key.soundsEnabled)
+                ? true : defaults.bool(forKey: Key.soundsEnabled),
+            keyboardTheme: defaults.string(forKey: Key.keyboardTheme) ?? KeyboardTheme.classic.rawValue
         )
     }
 
@@ -311,6 +333,7 @@ final class AppSettings: @unchecked Sendable {
         defaults.set(payload.fuzzyNeighborEnabled, forKey: Key.fuzzyNeighborEnabled)
         defaults.set(payload.hapticsEnabled, forKey: Key.hapticsEnabled)
         defaults.set(payload.soundsEnabled, forKey: Key.soundsEnabled)
+        defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
         defaults.synchronize()
         writeFileUnlocked(payload)
         lock.unlock()

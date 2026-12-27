@@ -38,5 +38,9 @@
 	</dict>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>UIAppFonts</key>
+	<array>
+		<string>T9PixelKeys.ttf</string>
+	</array>
 </dict>
 </plist>

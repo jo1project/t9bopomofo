@@ -18,18 +18,7 @@ final class KeyCalloutView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor(white: 0.22, alpha: 1)
-                : UIColor(white: 0.97, alpha: 1)
-        }
-        layer.cornerRadius = 10
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.28
-        layer.shadowOffset = CGSize(width: 0, height: 2)
-        layer.shadowRadius = 6
-        layer.borderColor = UIColor.separator.cgColor
-        layer.borderWidth = 0.5
+        applyTheme()
 
         stack.axis = .horizontal
         stack.alignment = .center
@@ -47,9 +36,44 @@ final class KeyCalloutView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    func applyTheme() {
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
+        if isY2K {
+            backgroundColor = UIColor(rgb: 0xFFF6FC)
+            layer.cornerRadius = 6
+            layer.borderColor = UIColor(rgb: 0x7D4B94).cgColor
+            layer.borderWidth = 2
+            layer.shadowColor = UIColor(rgb: 0x4A195B).cgColor
+            layer.shadowOpacity = 0.28
+            layer.shadowOffset = CGSize(width: 0, height: 2)
+            layer.shadowRadius = 0
+        } else {
+            backgroundColor = UIColor { traits in
+                traits.userInterfaceStyle == .dark
+                    ? UIColor(white: 0.22, alpha: 1)
+                    : UIColor(white: 0.97, alpha: 1)
+            }
+            layer.cornerRadius = 10
+            layer.borderColor = UIColor.separator.cgColor
+            layer.borderWidth = 0.5
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.28
+            layer.shadowOffset = CGSize(width: 0, height: 2)
+            layer.shadowRadius = 6
+        }
+        for (i, item) in items.enumerated() where i < labels.count {
+            let size: CGFloat = isY2K ? (item.label.count <= 2 ? 22 : 17) : (item.label.count <= 2 ? 26 : 20)
+            labels[i].font = KeyboardChrome.keyFont(ofSize: size, weight: .semibold)
+            labels[i].layer.cornerRadius = isY2K ? 5 : 8
+        }
+        select(index: selectedIndex, haptic: false)
+    }
+
     func configure(items: [(label: String, action: ZhuyinPhoneLayout.KeyAction)], selected: Int = 0) {
         self.items = items
         originWindowX = nil
+        applyTheme()
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
         stack.arrangedSubviews.forEach {
             stack.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -59,11 +83,14 @@ final class KeyCalloutView: UIView {
             let lab = UILabel()
             lab.text = item.label
             lab.textAlignment = .center
-            lab.font = .systemFont(ofSize: item.label.count <= 2 ? 26 : 20, weight: .semibold)
-            lab.layer.cornerRadius = 8
+            let size: CGFloat = isY2K ? (item.label.count <= 2 ? 22 : 17) : (item.label.count <= 2 ? 26 : 20)
+            lab.font = KeyboardChrome.keyFont(ofSize: size, weight: .semibold)
+            lab.adjustsFontSizeToFitWidth = true
+            lab.minimumScaleFactor = 0.65
+            lab.layer.cornerRadius = isY2K ? 5 : 8
             lab.clipsToBounds = true
             lab.translatesAutoresizingMaskIntoConstraints = false
-            lab.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            lab.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
             lab.heightAnchor.constraint(equalToConstant: 44).isActive = true
             stack.addArrangedSubview(lab)
             labels.append(lab)
@@ -81,13 +108,14 @@ final class KeyCalloutView: UIView {
         let changed = next != selectedIndex
         selectedIndex = next
         let dark = traitCollection.userInterfaceStyle == .dark
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
         for (i, lab) in labels.enumerated() {
             if i == selectedIndex {
-                lab.backgroundColor = .systemBlue
+                lab.backgroundColor = isY2K ? KeyboardChrome.y2kAccent : .systemBlue
                 lab.textColor = .white
             } else {
                 lab.backgroundColor = .clear
-                lab.textColor = dark ? .white : .black
+                lab.textColor = isY2K ? UIColor(rgb: 0x4A195B) : (dark ? .white : .black)
             }
         }
         if changed && haptic {

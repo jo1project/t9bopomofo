@@ -27,16 +27,22 @@ final class ZhuyinKeyboardView: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         applyChrome()
-        for case let btn as KeyButton in keyButtons {
+        for btn in keyButtons {
+            btn.applyChrome(traits: traitCollection)
+        }
+    }
+
+    func applyTheme() {
+        applyChrome()
+        for btn in keyButtons {
             btn.applyChrome(traits: traitCollection)
         }
     }
 
     private func applyChrome() {
-        backgroundColor = KeyboardChrome.background(for: traitCollection)
-        separator.backgroundColor = traitCollection.userInterfaceStyle == .dark
-            ? UIColor(white: 0.4, alpha: 1)
-            : UIColor(white: 0.45, alpha: 1)
+        let theme = KeyboardChrome.currentTheme
+        backgroundColor = KeyboardChrome.background(for: traitCollection, theme: theme)
+        separator.backgroundColor = KeyboardChrome.separatorColor(for: traitCollection, theme: theme)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -195,7 +201,7 @@ final class ZhuyinKeyboardView: UIView {
 
     // ponytail: update space key label based on composing state
     func updateSpaceKey(isComposing: Bool) {
-        spaceButton?.setTitle(isComposing ? "ˉ" : "空格/EN", for: .normal)
+        spaceButton?.updateLabel(isComposing ? "ˉ" : "空格/EN")
     }
 }
 
@@ -203,7 +209,7 @@ extension Notification.Name {
     static let t9SwitchEmoji = Notification.Name("t9SwitchEmoji")
 }
 
-final class KeyButton: UIButton {
+final class KeyButton: ThemedKeyButton {
     enum Style {
         case zhuyin
         case tone
@@ -219,57 +225,76 @@ final class KeyButton: UIButton {
     var onCalloutCancel: (() -> Void)?
 
     private let keyAction: ZhuyinPhoneLayout.KeyAction
+    private var baseLabel: String
     private var repeatTimer: Timer?
     private var repeatHandler: (() -> Void)?
     private var calloutActive = false
     /// After a callout commit, ignore the following touchUpInside (would re-fire primary key e.g. 。).
     private var suppressNextTap = false
+    private var keyStyle: Style = .zhuyin
 
     init(label: String, action: ZhuyinPhoneLayout.KeyAction, style: Style) {
         self.keyAction = action
+        self.baseLabel = label
+        self.keyStyle = style
         super.init(frame: .zero)
-        setTitle(label, for: .normal)
-        let fontSize: CGFloat
         switch style {
-        case .tone: fontSize = 26
-        case .function: fontSize = 16
-        case .action: fontSize = 15
-        case .zhuyin:
-            if label.contains("/") {
-                fontSize = 14
-            } else if label.count >= 4 {
-                fontSize = 20
-            } else if label.count == 3 {
-                fontSize = 22
-            } else {
-                fontSize = 24
-            }
+        case .zhuyin: fillStyle = .zhuyin
+        case .tone: fillStyle = .tone
+        case .function: fillStyle = .function
+        case .action: fillStyle = .action
         }
-        titleLabel?.font = .systemFont(ofSize: fontSize, weight: .semibold)
         titleLabel?.numberOfLines = style == .tone ? 1 : 2
         titleLabel?.textAlignment = .center
         titleLabel?.adjustsFontSizeToFitWidth = true
         // Zhuyin initials/finals: prefer staying large; tones match peers at 26.
-        titleLabel?.minimumScaleFactor = style == .zhuyin ? 0.75 : 0.65
-        keyStyle = style
+        titleLabel?.minimumScaleFactor = style == .zhuyin ? 0.72 : 0.65
         applyChrome(traits: traitCollection)
-        layer.cornerRadius = 7
-        KeyboardChrome.applyKeyShadow(layer)
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
     }
 
-    private var keyStyle: Style = .zhuyin
+    func updateLabel(_ newLabel: String) {
+        baseLabel = newLabel
+        applyChrome(traits: traitCollection)
+    }
 
     func applyChrome(traits: UITraitCollection) {
-        let fill: KeyboardChrome.KeyFillStyle
-        switch keyStyle {
-        case .zhuyin: fill = .zhuyin
-        case .tone: fill = .tone
-        case .function: fill = .function
-        case .action: fill = .action
+        let theme = KeyboardChrome.currentTheme
+        let isY2K = theme == .y2kPixel
+
+        switch keyAction {
+        case .backspace where isY2K:
+            setTitle(nil, for: .normal)
+            setImage(PixelIcons.backspace, for: .normal)
+        case .enter where isY2K:
+            setTitle(nil, for: .normal)
+            setImage(PixelIcons.returnArrow, for: .normal)
+        default:
+            setImage(nil, for: .normal)
+            setTitle(baseLabel, for: .normal)
+            let fontSize: CGFloat
+            switch keyStyle {
+            case .tone:
+                fontSize = isY2K ? 22 : 26
+            case .function:
+                fontSize = isY2K ? (baseLabel.count >= 3 ? 13 : 17) : 16
+            case .action:
+                fontSize = isY2K ? 13 : 15
+            case .zhuyin:
+                if baseLabel.contains("/") {
+                    fontSize = isY2K ? 12 : 14
+                } else if baseLabel.count >= 4 {
+                    fontSize = isY2K ? 17 : 20
+                } else if baseLabel.count == 3 {
+                    fontSize = isY2K ? 19 : 22
+                } else {
+                    fontSize = isY2K ? 22 : 24
+                }
+            }
+            titleLabel?.font = KeyboardChrome.keyFont(ofSize: fontSize, weight: .semibold, theme: theme)
         }
-        backgroundColor = KeyboardChrome.keyFill(for: traits, style: fill)
-        setTitleColor(KeyboardChrome.keyTitle(for: traits, style: fill), for: .normal)
+
+        applyTheme(theme, traits: traits)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -315,6 +340,7 @@ final class KeyButton: UIButton {
         case .began:
             guard !onLongPressCallout.isEmpty else { return }
             calloutActive = true
+            forcePressedAppearance = true
             KeyboardHaptics.calloutTick()
             onCalloutBegin?(onLongPressCallout)
             // Seed relative origin immediately.
@@ -328,12 +354,14 @@ final class KeyButton: UIButton {
                 suppressNextTap = true
             }
             calloutActive = false
+            forcePressedAppearance = false
         case .cancelled, .failed:
             if calloutActive {
                 onCalloutCancel?()
                 suppressNextTap = true
             }
             calloutActive = false
+            forcePressedAppearance = false
         default:
             break
         }

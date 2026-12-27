@@ -23,6 +23,7 @@ final class KeyboardViewController: UIInputViewController {
     private var englishKeyboard: EnglishKeyboardView?
     private var symbolKeyboard: SymbolKeyboardView?
     private var emojiKeyboard: EmojiKeyboardView?
+    private var appliedTheme: KeyboardTheme = AppSettings.shared.keyboardTheme
 
     private let collapsedHeight: CGFloat = 268
     private let expandedHeight: CGFloat = 360
@@ -111,11 +112,30 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         AppSettings.shared.reloadFromDisk()
+        applyThemeIfNeeded()
         KeyboardHaptics.prepare()
         if mode == .english {
             refreshEnglishSuggestions()
         } else if !engine.isComposing {
             refreshPredictionsFromDocument()
+        }
+    }
+
+    private func applyThemeIfNeeded(force: Bool = false) {
+        let theme = AppSettings.shared.keyboardTheme
+        guard force || theme != appliedTheme else { return }
+        appliedTheme = theme
+        view.backgroundColor = KeyboardChrome.background(for: traitCollection, theme: theme)
+        candidateBar.applyChrome()
+        candidatePanel?.applyChrome()
+        zhuyinKeyboard?.applyTheme()
+        englishKeyboard?.applyTheme()
+        symbolKeyboard?.applyTheme()
+        emojiKeyboard?.applyTheme()
+        if mode == .english {
+            refreshEnglishSuggestions()
+        } else {
+            reloadCandidates()
         }
     }
 

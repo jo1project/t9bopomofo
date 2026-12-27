@@ -49,7 +49,8 @@ struct SetupView: View {
                         Text("• 臨近鍵容錯：預設開啟；可於「設定」關閉")
                         Text("• LLM 聯想：自備 API Key，於 LLM 分頁設定")
                         Text("• 。點＝句號／長按標點；123 長按表情；空格/EN")
-                        Text("• 英文：⇧ 點一下大寫下一個、再點 ⇪ 鎖定")
+                        Text("• 英文：⇧ 點一下大寫下一個、再點 ⇪ 鎖定；下方新增 @ 與 .（長按 . 可拖曳選常用半形標點）")
+                        Text("• 鍵盤風格：可於「設定 → 外觀」切換經典與 Y2K 紫粉像素風格")
                     }
                 }
                 .padding()
@@ -75,6 +76,7 @@ struct KeyboardSettingsView: View {
     @State private var fuzzyOn = AppSettings.shared.fuzzyNeighborEnabled
     @State private var hapticsOn = AppSettings.shared.hapticsEnabled
     @State private var soundsOn = AppSettings.shared.soundsEnabled
+    @State private var selectedTheme = AppSettings.shared.keyboardTheme
 
     var body: some View {
         NavigationStack {
@@ -114,7 +116,38 @@ struct KeyboardSettingsView: View {
                 }
 
                 Section("外觀") {
-                    Text("鍵盤會跟隨系統淺色／深色模式。")
+                    ForEach(KeyboardTheme.allCases) { theme in
+                        Button {
+                            selectedTheme = theme
+                            AppSettings.shared.keyboardTheme = theme
+                            KeyboardHaptics.keyTap()
+                            KeyboardSounds.modifier()
+                        } label: {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(theme.displayName)
+                                        .foregroundStyle(.primary)
+                                    Text(theme.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if selectedTheme == theme {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(theme == .y2kPixel ? Color(red: 0.95, green: 0.30, blue: 0.65) : Color.accentColor)
+                                } else {
+                                    Image(systemName: "circle")
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    ThemePreviewCard(theme: selectedTheme)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+
+                    Text("切換後，回到鍵盤時會自動套用至注音、英文、數字與符號鍵盤。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -125,9 +158,128 @@ struct KeyboardSettingsView: View {
                 fuzzyOn = AppSettings.shared.fuzzyNeighborEnabled
                 hapticsOn = AppSettings.shared.hapticsEnabled
                 soundsOn = AppSettings.shared.soundsEnabled
+                selectedTheme = AppSettings.shared.keyboardTheme
+                KeyboardChrome.ensurePixelFontRegistered()
                 KeyboardHaptics.prepare()
             }
         }
+    }
+}
+
+// MARK: - Theme Preview Card
+
+private struct ThemePreviewCard: View {
+    let theme: KeyboardTheme
+
+    var body: some View {
+        let isY2K = (theme == .y2kPixel)
+        VStack(spacing: 5) {
+            // Mini candidate bar (Option B: smooth system font in both themes)
+            HStack(spacing: 8) {
+                Text("你好")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: isY2K ? 5 : 10)
+                            .fill(isY2K ? Color(red: 1.0, green: 0.96, blue: 0.99) : Color(.secondarySystemBackground))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: isY2K ? 5 : 10)
+                            .stroke(isY2K ? Color(red: 0.95, green: 0.30, blue: 0.65) : Color.orange, lineWidth: 1.2)
+                    )
+                Text("今天  可愛")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.primary)
+                Spacer()
+                if isY2K {
+                    Text("♥")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(red: 0.95, green: 0.30, blue: 0.65))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: isY2K ? 5 : 8)
+                    .fill(isY2K ? Color(red: 0.97, green: 0.93, blue: 1.0) : Color(.tertiarySystemFill))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: isY2K ? 5 : 8)
+                    .stroke(isY2K ? Color(red: 0.62, green: 0.47, blue: 0.79) : Color.clear, lineWidth: 1)
+            )
+
+            // Mini key row
+            HStack(spacing: 4) {
+                previewKey("注", role: .mode, isY2K: isY2K)
+                previewKey("ㄅㄉㄚ", role: .input, isY2K: isY2K, flex: 1.7)
+                previewKey("@", role: .input, isY2K: isY2K)
+                previewKey(".", role: .input, isY2K: isY2K)
+                previewKey("123", role: .function, isY2K: isY2K)
+                previewKey("↵", role: .action, isY2K: isY2K)
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(isY2K ? Color(red: 0.90, green: 0.84, blue: 0.97) : Color(.systemGray4))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(isY2K ? Color(red: 0.54, green: 0.33, blue: 0.61) : Color.clear, lineWidth: 1.2)
+        )
+    }
+
+    private enum KeyRole { case input, mode, function, action }
+
+    @ViewBuilder
+    private func previewKey(_ label: String, role: KeyRole, isY2K: Bool, flex: CGFloat = 1) -> some View {
+        let fill: Color = {
+            if !isY2K {
+                switch role {
+                case .input: return Color(.systemBackground)
+                case .mode, .function: return Color(.systemGray2)
+                case .action: return Color.orange
+                }
+            }
+            switch role {
+            case .input: return Color(red: 1.0, green: 0.92, blue: 0.96)
+            case .mode: return Color(red: 0.85, green: 0.72, blue: 0.96)
+            case .function: return Color(red: 1.0, green: 0.70, blue: 0.87)
+            case .action: return Color(red: 0.95, green: 0.30, blue: 0.65)
+            }
+        }()
+        let border: Color = {
+            switch role {
+            case .input: return Color(red: 0.54, green: 0.33, blue: 0.61)
+            case .mode: return Color(red: 0.48, green: 0.30, blue: 0.62)
+            case .function: return Color(red: 0.61, green: 0.29, blue: 0.52)
+            case .action: return Color(red: 0.54, green: 0.10, blue: 0.35)
+            }
+        }()
+        let textColor: Color = role == .action
+            ? .white
+            : (isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : .primary)
+
+        Text(label)
+            .font(isY2K && label != "↵"
+                  ? .custom(KeyboardChrome.pixelFontPostScriptName, size: 12)
+                  : .system(size: 12, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(textColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: isY2K ? 4 : 6)
+                    .fill(fill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: isY2K ? 4 : 6)
+                    .stroke(isY2K ? border : Color.clear, lineWidth: isY2K ? 1.2 : 0)
+            )
+            .layoutPriority(flex > 1 ? 1 : 0)
     }
 }
 

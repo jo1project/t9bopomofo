@@ -8,6 +8,8 @@ final class CandidateBarView: UIView {
 
     private let scroll = UIScrollView()
     private let stack = UIStackView()
+    private let lcdFrameView = UIView()
+    private let heartIcon = UIImageView(image: PixelIcons.heart)
     private let preeditContainer = UIView()
     private let preeditLabel = UILabel()
     private let divider = UIView()
@@ -60,10 +62,23 @@ final class CandidateBarView: UIView {
         globeButton.accessibilityLabel = "下一個鍵盤"
         globeButton.isHidden = true
 
+        // Y2K retro LCD frame inset behind candidate strip (hidden in classic theme).
+        lcdFrameView.translatesAutoresizingMaskIntoConstraints = false
+        lcdFrameView.isUserInteractionEnabled = false
+        lcdFrameView.layer.cornerRadius = 6
+        lcdFrameView.layer.borderWidth = 1.5
+        addSubview(lcdFrameView)
+
+        heartIcon.translatesAutoresizingMaskIntoConstraints = false
+        heartIcon.contentMode = .center
+        heartIcon.layer.magnificationFilter = .nearest
+        heartIcon.isHidden = true
+
         // Hidden buttons collapse out of the stack, so the candidates get their space back.
-        let trailingButtons = UIStackView(arrangedSubviews: [globeButton, expandButton, dismissButton])
+        let trailingButtons = UIStackView(arrangedSubviews: [heartIcon, globeButton, expandButton, dismissButton])
         trailingButtons.axis = .horizontal
         trailingButtons.spacing = 2
+        trailingButtons.alignment = .center
         trailingButtons.translatesAutoresizingMaskIntoConstraints = false
 
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -82,9 +97,14 @@ final class CandidateBarView: UIView {
         preeditMaxWidth = maxW
 
         NSLayoutConstraint.activate([
-            preeditContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            lcdFrameView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            lcdFrameView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            lcdFrameView.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            lcdFrameView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+
+            preeditContainer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             preeditContainer.centerYAnchor.constraint(equalTo: centerYAnchor),
-            preeditContainer.heightAnchor.constraint(equalToConstant: 28),
+            preeditContainer.heightAnchor.constraint(equalToConstant: 26),
             maxW,
 
             preeditLabel.leadingAnchor.constraint(equalTo: preeditContainer.leadingAnchor, constant: 8),
@@ -95,14 +115,16 @@ final class CandidateBarView: UIView {
             divider.leadingAnchor.constraint(equalTo: preeditContainer.trailingAnchor, constant: 6),
             divider.centerYAnchor.constraint(equalTo: centerYAnchor),
             divider.widthAnchor.constraint(equalToConstant: 1),
-            divider.heightAnchor.constraint(equalToConstant: 22),
+            divider.heightAnchor.constraint(equalToConstant: 20),
 
-            trailingButtons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
+            trailingButtons.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             trailingButtons.centerYAnchor.constraint(equalTo: centerYAnchor),
-            globeButton.widthAnchor.constraint(equalToConstant: 34),
-            expandButton.widthAnchor.constraint(equalToConstant: 34),
-            dismissButton.widthAnchor.constraint(equalToConstant: 34),
-            trailingButtons.heightAnchor.constraint(equalToConstant: 36),
+            heartIcon.widthAnchor.constraint(equalToConstant: 20),
+            heartIcon.heightAnchor.constraint(equalToConstant: 20),
+            globeButton.widthAnchor.constraint(equalToConstant: 32),
+            expandButton.widthAnchor.constraint(equalToConstant: 32),
+            dismissButton.widthAnchor.constraint(equalToConstant: 32),
+            trailingButtons.heightAnchor.constraint(equalToConstant: 34),
 
             scroll.leadingAnchor.constraint(equalTo: divider.trailingAnchor, constant: 6),
             scroll.trailingAnchor.constraint(equalTo: trailingButtons.leadingAnchor, constant: -2),
@@ -126,18 +148,36 @@ final class CandidateBarView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func applyChrome() {
+    func applyChrome() {
         let dark = traitCollection.userInterfaceStyle == .dark
+        let theme = KeyboardChrome.currentTheme
+        let isY2K = theme == .y2kPixel
+
         // Same tone as the keyboard grid below so the bar reads as one continuous
         // surface instead of a separate strip.
-        backgroundColor = KeyboardChrome.background(for: traitCollection)
-        preeditContainer.backgroundColor = UIColor(white: dark ? 0.30 : 0.68, alpha: 1)
-        preeditLabel.textColor = dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1)
-        divider.backgroundColor = dark ? UIColor.white.withAlphaComponent(0.15) : UIColor.black.withAlphaComponent(0.15)
-        let buttonTint: UIColor = dark ? .white : .darkGray
-        expandButton.setTitleColor(buttonTint, for: .normal)
-        dismissButton.setTitleColor(buttonTint, for: .normal)
-        globeButton.tintColor = buttonTint
+        backgroundColor = KeyboardChrome.background(for: traitCollection, theme: theme)
+        lcdFrameView.isHidden = !isY2K
+        heartIcon.isHidden = !isY2K
+
+        if isY2K {
+            lcdFrameView.backgroundColor = UIColor(rgb: 0xF8EEFF)
+            lcdFrameView.layer.borderColor = UIColor(rgb: 0x9D78C9).cgColor
+            preeditContainer.backgroundColor = UIColor(rgb: 0xE7D0FA)
+            preeditLabel.textColor = UIColor(rgb: 0x4A195B)
+            divider.backgroundColor = UIColor(rgb: 0x9D78C9).withAlphaComponent(0.45)
+            let buttonTint = UIColor(rgb: 0x6B3480)
+            expandButton.setTitleColor(buttonTint, for: .normal)
+            dismissButton.setTitleColor(buttonTint, for: .normal)
+            globeButton.tintColor = buttonTint
+        } else {
+            preeditContainer.backgroundColor = UIColor(white: dark ? 0.30 : 0.68, alpha: 1)
+            preeditLabel.textColor = dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1)
+            divider.backgroundColor = dark ? UIColor.white.withAlphaComponent(0.15) : UIColor.black.withAlphaComponent(0.15)
+            let buttonTint: UIColor = dark ? .white : .darkGray
+            expandButton.setTitleColor(buttonTint, for: .normal)
+            dismissButton.setTitleColor(buttonTint, for: .normal)
+            globeButton.tintColor = buttonTint
+        }
     }
 
     func setExpanded(_ expanded: Bool) {
@@ -147,16 +187,23 @@ final class CandidateBarView: UIView {
 
     func setCandidates(_ items: [Candidate], preedit: String, preeditCommitted: String = "", status: String = "") {
         let dark = traitCollection.userInterfaceStyle == .dark
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
         if !preedit.isEmpty {
             // Composing preedit: text already committed this run (partial selections) is
             // semibold; the raw keys still composing after it are regular and dimmer.
+            let committedColor = isY2K
+                ? UIColor(rgb: 0x4A195B)
+                : (dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1))
+            let keysColor = isY2K
+                ? UIColor(rgb: 0x7D4B94)
+                : (dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.40, alpha: 1))
             let committedAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
-                .foregroundColor: dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1),
+                .foregroundColor: committedColor,
             ]
             let keysAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: dark ? UIColor(white: 0.72, alpha: 1) : UIColor(white: 0.40, alpha: 1),
+                .foregroundColor: keysColor,
             ]
             if !preeditCommitted.isEmpty, preedit.hasPrefix(preeditCommitted) {
                 let attr = NSMutableAttributedString(string: preeditCommitted, attributes: committedAttrs)
@@ -212,27 +259,48 @@ final class CandidateBarView: UIView {
     /// pooled button can be re-pointed at a different candidate without leaving stale styling.
     static func configurePill(_ btn: UIButton, _ c: Candidate, isTop: Bool, traits: UITraitCollection) {
         let dark = traits.userInterfaceStyle == .dark
+        let theme = KeyboardChrome.currentTheme
+        let isY2K = theme == .y2kPixel
         if c.source == .llm {
             btn.setTitle("✦ \(c.text)", for: .normal)
             btn.titleLabel?.font = .systemFont(ofSize: 18, weight: .semibold)
-            btn.setTitleColor(dark ? UIColor(red: 0.65, green: 0.85, blue: 1.0, alpha: 1) : UIColor(red: 0.12, green: 0.35, blue: 0.55, alpha: 1), for: .normal)
-            btn.backgroundColor = dark ? UIColor(red: 0.14, green: 0.24, blue: 0.34, alpha: 1) : UIColor(red: 0.82, green: 0.91, blue: 1.0, alpha: 1)
-            btn.layer.borderWidth = 1
-            btn.layer.borderColor = UIColor(red: 0.45, green: 0.68, blue: 0.92, alpha: 1).cgColor
+            if isY2K {
+                btn.setTitleColor(UIColor(rgb: 0x3E2F7A), for: .normal)
+                btn.backgroundColor = UIColor(rgb: 0xE8E4FF)
+                btn.layer.borderWidth = 1
+                btn.layer.borderColor = UIColor(rgb: 0x9C8DF0).cgColor
+            } else {
+                btn.setTitleColor(dark ? UIColor(red: 0.65, green: 0.85, blue: 1.0, alpha: 1) : UIColor(red: 0.12, green: 0.35, blue: 0.55, alpha: 1), for: .normal)
+                btn.backgroundColor = dark ? UIColor(red: 0.14, green: 0.24, blue: 0.34, alpha: 1) : UIColor(red: 0.82, green: 0.91, blue: 1.0, alpha: 1)
+                btn.layer.borderWidth = 1
+                btn.layer.borderColor = UIColor(red: 0.45, green: 0.68, blue: 0.92, alpha: 1).cgColor
+            }
         } else {
+            // Option B: candidate bar & panel always retain smooth iOS system font for readability.
             btn.setTitle(c.text, for: .normal)
             btn.titleLabel?.font = .systemFont(ofSize: 20, weight: isTop ? .semibold : .regular)
-            btn.setTitleColor(KeyboardChrome.keyTitle(for: traits), for: .normal)
-            btn.backgroundColor = KeyboardChrome.keyFill(for: traits, style: .zhuyin)
-            btn.layer.borderWidth = isTop ? 1.5 : 1
-            btn.layer.borderColor = (isTop
-                ? KeyboardChrome.accent
-                : (dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08))
-            ).cgColor
+            if isY2K {
+                btn.setTitleColor(UIColor(rgb: 0x4A195B), for: .normal)
+                btn.backgroundColor = UIColor(rgb: 0xFFF6FC)
+                btn.layer.borderWidth = isTop ? 1.5 : 1
+                btn.layer.borderColor = (isTop ? KeyboardChrome.y2kAccent : UIColor(rgb: 0xC79CE0)).cgColor
+            } else {
+                btn.setTitleColor(KeyboardChrome.keyTitle(for: traits, theme: .classic), for: .normal)
+                btn.backgroundColor = KeyboardChrome.keyFill(for: traits, style: .zhuyin, theme: .classic)
+                btn.layer.borderWidth = isTop ? 1.5 : 1
+                btn.layer.borderColor = (isTop
+                    ? KeyboardChrome.accent
+                    : (dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08))
+                ).cgColor
+            }
         }
-        btn.contentEdgeInsets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
-        btn.layer.cornerRadius = 16 // pill: fully rounded against the ~32pt tall button
-        KeyboardChrome.applyKeyShadow(btn.layer)
+        btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 13, bottom: 6, right: 13)
+        btn.layer.cornerRadius = isY2K ? 8 : 16 // softer retro rounded pills in Y2K
+        if isY2K {
+            KeyboardChrome.clearKeyShadow(btn.layer)
+        } else {
+            KeyboardChrome.applyKeyShadow(btn.layer)
+        }
     }
 
     @objc private func tap(_ sender: UIButton) {
@@ -292,16 +360,24 @@ final class CandidatePanelView: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         applyChrome()
+    }
+
+    func applyChrome() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
+        if isY2K {
+            backgroundColor = UIColor(rgb: 0xEFE4FA, alpha: 0.98)
+            layer.borderWidth = 1.5
+            layer.borderColor = UIColor(rgb: 0x9D78C9).cgColor
+        } else {
+            backgroundColor = dark ? UIColor(white: 0.14, alpha: 0.98) : UIColor(white: 0.9, alpha: 0.98)
+            layer.borderWidth = 0
+        }
         for (idx, c) in items.enumerated() where idx < pillPool.count {
             let btn = pillPool[idx]
             CandidateBarView.configurePill(btn, c, isTop: idx == 0, traits: traitCollection)
             btn.layer.cornerRadius = 8
         }
-    }
-
-    private func applyChrome() {
-        let dark = traitCollection.userInterfaceStyle == .dark
-        backgroundColor = dark ? UIColor(white: 0.14, alpha: 0.98) : UIColor(white: 0.9, alpha: 0.98)
     }
 
     required init?(coder: NSCoder) { fatalError() }
