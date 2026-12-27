@@ -90,10 +90,13 @@ final class EnglishKeyboardView: UIView {
         emojiButton = makeKey("🙂", style: .function) { [weak self] in self?.onMode?(.emoji) }
         returnButton = makeKey("return", style: .action) { [weak self] in self?.onInsert?("\n") }
 
-        allButtons = row1Buttons
-            + row2Buttons
-            + [shiftButton] + row3LetterButtons + [backspaceButton]
-            + [zhuyinButton, symbolsButton, atButton, spaceButton, periodButton, emojiButton, returnButton]
+        allButtons = []
+        allButtons.append(contentsOf: row1Buttons)
+        allButtons.append(contentsOf: row2Buttons)
+        allButtons.append(shiftButton)
+        allButtons.append(contentsOf: row3LetterButtons)
+        allButtons.append(backspaceButton)
+        allButtons.append(contentsOf: [zhuyinButton, symbolsButton, atButton, spaceButton, periodButton, emojiButton, returnButton])
 
         for b in allButtons {
             addSubview(b)
