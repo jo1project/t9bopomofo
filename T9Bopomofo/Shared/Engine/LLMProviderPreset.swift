@@ -59,7 +59,7 @@ enum LLMProviderPreset: String, CaseIterable, Identifiable {
 
     var exampleModel: String? {
         switch self {
-        case .groq: return "groq/compound-mini"
+        case .groq: return "openai/gpt-oss-20b"
         case .openai: return "gpt-4o-mini"
         case .openrouter: return "openai/gpt-4o-mini"
         case .deepseek: return "deepseek-chat"

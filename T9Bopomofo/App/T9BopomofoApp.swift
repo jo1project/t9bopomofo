@@ -458,7 +458,7 @@ struct LLMSettingsView: View {
                         Button("測試聯想「你好」") {
                             testStatus = "請求中…"
                             Task {
-                                let result = await LLMPredictor.shared.suggestDetailed(after: "你好", limit: 5)
+                                let result = await LLMPredictor.shared.suggestDetailed(after: "你好", limit: 5, bypassCache: true)
                                 await MainActor.run {
                                     if result.words.isEmpty {
                                         testStatus = "失敗：\(result.errorMessage ?? "未知錯誤")"
