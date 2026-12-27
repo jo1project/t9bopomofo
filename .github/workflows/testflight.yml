@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      marketing_version:
+        description: "Optional version override (leave blank to auto-increment)"
+        required: false
+        default: ""
+        type: string
 
 jobs:
   build:
@@ -26,9 +32,6 @@ jobs:
 
       - name: Install XcodeGen
         run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
 
       - name: Import signing certificate and provisioning profiles
         env:
@@ -81,7 +84,21 @@ jobs:
           echo "  Main:     $MAIN_NAME ($MAIN_UUID)"
           echo "  Keyboard: $KEYBOARD_NAME ($KEYBOARD_UUID)"
 
-      - name: Update project with profile UUIDs
+      - name: Resolve version and build number
+        env:
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          OVERRIDE_VERSION: ${{ inputs.marketing_version }}
+        run: |
+          python3 Scripts/resolve_next_version.py \
+            --project-yml project.yml \
+            --bundle-id com.jo1project.t9bopomofo \
+            --key-path "$HOME/private_keys/AuthKey_${API_KEY_ID}.p8" \
+            --override-version "$OVERRIDE_VERSION" \
+            --apply \
+            --github-env "$GITHUB_ENV"
+
+      - name: Update project with profile UUIDs and apply Info.plist versions
         run: |
           # Update PROVISIONING_PROFILE_SPECIFIER for both targets
           # Use awk to replace each occurrence separately
@@ -95,35 +112,18 @@ jobs:
             { print }
           ' project.yml > project.yml.tmp && mv project.yml.tmp project.yml
 
-          # Regenerate Xcode project
+          # Update Info.plist files with resolved version and build
+          plutil -replace CFBundleVersion -string "$RESOLVED_BUILD_NUMBER" T9Bopomofo/App/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$RESOLVED_MARKETING_VERSION" T9Bopomofo/App/Info.plist
+
+          plutil -replace CFBundleVersion -string "$RESOLVED_BUILD_NUMBER" T9Bopomofo/Keyboard/Info.plist
+          plutil -replace CFBundleShortVersionString -string "$RESOLVED_MARKETING_VERSION" T9Bopomofo/Keyboard/Info.plist
+
+          # Generate Xcode project once with final profile UUIDs, MARKETING_VERSION, and build number
           xcodegen generate
 
           echo "✓ Profile UUIDs set: Main=$MAIN_PROFILE_UUID, Keyboard=$KEYBOARD_PROFILE_UUID"
-
-      - name: Increment build number
-        run: |
-          # Read current marketing version and build from project.yml BASE settings
-          VERSION=$(grep "MARKETING_VERSION:" project.yml | head -1 | awk '{print $2}' | tr -d '"')
-          CURRENT=$(grep "CURRENT_PROJECT_VERSION:" project.yml | head -1 | awk '{print $2}' | tr -d '"')
-
-          # Increment
-          NEW=$((CURRENT + 1))
-
-          echo "Marketing version: $VERSION"
-          echo "Current build in project.yml: $CURRENT"
-          echo "New build: $NEW"
-
-          # Update project.yml
-          sed -i.bak "s/CURRENT_PROJECT_VERSION: \"$CURRENT\"/CURRENT_PROJECT_VERSION: \"$NEW\"/" project.yml
-
-          # Update Info.plist files
-          plutil -replace CFBundleVersion -string "$NEW" T9Bopomofo/App/Info.plist
-          plutil -replace CFBundleShortVersionString -string "$VERSION" T9Bopomofo/App/Info.plist
-
-          plutil -replace CFBundleVersion -string "$NEW" T9Bopomofo/Keyboard/Info.plist
-          plutil -replace CFBundleShortVersionString -string "$VERSION" T9Bopomofo/Keyboard/Info.plist
-
-          echo "✓ Version $VERSION ($NEW)"
+          echo "✓ Version $RESOLVED_MARKETING_VERSION ($RESOLVED_BUILD_NUMBER)"
 
       - name: Build and Archive
         run: |
