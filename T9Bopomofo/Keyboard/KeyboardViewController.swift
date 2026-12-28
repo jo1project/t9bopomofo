@@ -118,6 +118,10 @@ final class KeyboardViewController: UIInputViewController {
             refreshEnglishSuggestions()
         } else if !engine.isComposing {
             refreshPredictionsFromDocument()
+            let aiMode = AppSettings.shared.aiPredictionMode
+            if aiMode == .auto || aiMode == .appleIntelligence {
+                Task { await AppleFoundationPredictor.shared.prewarmIfAvailable() }
+            }
         }
     }
 
@@ -201,12 +205,13 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// After committing text, ask LLM using document tail (not only the last word).
+    /// After committing text, ask AI/LLM using document tail while preserving `lastCommitted`
+    /// as the exact committed word for bigram learning and local predictions.
     private func refreshPredictionsAfterCommit(inserted: String) {
-        guard !inserted.isEmpty else { return reloadCandidates() }
+        guard !inserted.isEmpty, !engine.isComposing else { return reloadCandidates() }
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
         let context = before.isEmpty ? inserted : before
-        engine.requestNextWordPredictions(context: context, hasNetworkAccess: hasFullAccess)
+        engine.requestNextWordPredictions(context: context, lastWord: inserted, hasNetworkAccess: hasFullAccess)
         reloadCandidates()
     }
 

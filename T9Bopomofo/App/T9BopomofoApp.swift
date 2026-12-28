@@ -20,7 +20,7 @@ struct RootView: View {
             BackupView()
                 .tabItem { Label("備份", systemImage: "externaldrive") }
             LLMSettingsView()
-                .tabItem { Label("LLM", systemImage: "sparkles") }
+                .tabItem { Label("AI 聯想", systemImage: "sparkles") }
         }
     }
 }
@@ -47,7 +47,7 @@ struct SetupView: View {
                         Text("• 選詞：libchewing 詞庫 + 自學排序；候選 ▼ 可展開")
                         Text("• 長按注音／標點：在原地左右滑即可切換選項")
                         Text("• 臨近鍵容錯：預設開啟；可於「設定」關閉")
-                        Text("• LLM 聯想：自備 API Key，於 LLM 分頁設定")
+                        Text("• AI 聯想：支援 Apple 系統 AI 離線預測與自訂 LLM（於「AI 聯想」分頁設定）")
                         Text("• 。點＝句號／長按標點；123 長按表情；空格/EN")
                         Text("• 英文：⇧ 點一下大寫下一個、再點 ⇪ 鎖定；下方新增 @ 與 .（長按 . 可拖曳選常用半形標點）")
                         Text("• 鍵盤風格：可於「設定 → 外觀」切換經典與 Y2K 紫粉像素風格")
@@ -384,26 +384,78 @@ struct BackupDocument: FileDocument {
 // MARK: - LLM (bring your own key)
 
 struct LLMSettingsView: View {
+    @State private var predictionMode = AppSettings.shared.aiPredictionMode
     @State private var enabled = AppSettings.shared.llmEnabled
     @State private var provider = LLMProviderPreset.matching(baseURL: AppSettings.shared.llmBaseURL)
     @State private var baseURL = AppSettings.shared.llmBaseURL
     @State private var apiKey = AppSettings.shared.llmAPIKey
     @State private var model = AppSettings.shared.llmModel
+    @State private var appleStatus = AppleFoundationPredictor.statusDescription
+    @State private var appleTestStatus = ""
     @State private var testStatus = ""
     @State private var diagnostics = AppSettings.shared.llmDiagnostics
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("預測來源") {
+                    Picker("模式", selection: $predictionMode) {
+                        ForEach(AIPredictionMode.allCases) { m in
+                            Text(m.displayName).tag(m)
+                        }
+                    }
+                    .onChange(of: predictionMode) { _, v in
+                        AppSettings.shared.aiPredictionMode = v
+                        diagnostics = AppSettings.shared.llmDiagnostics
+                    }
+                    Text(predictionMode.note)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Apple 系統 AI（裝置端離線）") {
+                    HStack {
+                        Text("狀態")
+                        Spacer()
+                        Text(appleStatus)
+                            .font(.footnote)
+                            .foregroundStyle(AppleFoundationPredictor.isAvailable ? Color.green : Color.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    Button("測試 Apple AI 聯想「今天天氣」") {
+                        appleTestStatus = "推論中…"
+                        Task {
+                            let result = await AppleFoundationPredictor.shared.suggestDetailed(after: "今天天氣", limit: 5, bypassCache: true)
+                            await MainActor.run {
+                                if result.words.isEmpty {
+                                    appleTestStatus = "無法取得建議：\(result.errorMessage ?? "未知原因")"
+                                } else {
+                                    appleTestStatus = result.words.joined(separator: "、")
+                                }
+                            }
+                        }
+                    }
+                    .disabled(!AppleFoundationPredictor.isAvailable)
+                    if !appleTestStatus.isEmpty {
+                        Text(appleTestStatus)
+                            .font(.footnote)
+                    }
+                    Text("支援 iOS 26 以上且已啟用 Apple Intelligence 的機型，免 API Key、全離線。打字選詞後會自動顯示淺藍 ✦ 聯想；遇到安全審查或暫時無法推論時會靜默維持本機預測。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section {
-                    Toggle("啟用 LLM 聯想", isOn: $enabled)
+                    Toggle("啟用雲端 LLM 聯想", isOn: $enabled)
                         .onChange(of: enabled) { _, v in
                             AppSettings.shared.llmEnabled = v
                             diagnostics = AppSettings.shared.llmDiagnostics
                         }
-                    Text("選詞上屏後會出現淺藍 ✦ 聯想。需鍵盤「完整取用」。請確認上方「啟用 LLM 聯想」已打開。")
+                    Text("適用於不支援 Apple Intelligence 的機型或選擇「僅自訂雲端 LLM」時。需鍵盤開啟「允許完整取用」。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                } header: {
+                    Text("自訂雲端 LLM（選用）")
                 }
 
                 Group {
@@ -455,7 +507,7 @@ struct LLMSettingsView: View {
                         Button("重新檢查") { reloadLocal() }
                     }
                     Section {
-                        Button("測試聯想「你好」") {
+                        Button("測試雲端 LLM 聯想「你好」") {
                             testStatus = "請求中…"
                             Task {
                                 let result = await LLMPredictor.shared.suggestDetailed(after: "你好", limit: 5, bypassCache: true)
@@ -474,7 +526,7 @@ struct LLMSettingsView: View {
                     }
                 }
             }
-            .navigationTitle("LLM 預測")
+            .navigationTitle("AI 預測")
             .onAppear {
                 reloadLocal()
             }
@@ -483,6 +535,8 @@ struct LLMSettingsView: View {
 
     private func reloadLocal() {
         AppSettings.shared.reloadFromDisk()
+        predictionMode = AppSettings.shared.aiPredictionMode
+        appleStatus = AppleFoundationPredictor.statusDescription
         enabled = AppSettings.shared.llmEnabled
         baseURL = AppSettings.shared.llmBaseURL
         apiKey = AppSettings.shared.llmAPIKey

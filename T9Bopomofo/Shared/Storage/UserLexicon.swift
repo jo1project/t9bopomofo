@@ -201,17 +201,14 @@ final class UserLexicon: @unchecked Sendable {
     }
 
     func boost(for word: String, previous: String?) -> Double {
-        // libchewing's raw frequency weights routinely differ by 5,000-40,000 between
-        // homophone competitors (e.g. 業 49775 vs 易 14785). The old linear +4,000-per-pick
-        // needed ~10 picks to close that gap, so a picked word never visibly moved up.
-        // The base is now sized so ONE pick (+20,000) wins most same-bucket gaps, and
-        // sqrt makes growth taper: linear only overtakes it after ~25 picks, so heavy
-        // use can't inflate a word past everything in the corpus. bigram counts 1.5x
-        // freq — "I typed this word right after that one" is stronger evidence than raw
-        // frequency. ponytail: constants are tuned, not derived — revisit if mis-ranks show up.
-        var score = 20_000 * sqrt(Double(freq[word, default: 0]))
+        // Recalibrated for the log-probability unigram scale (1000 * ln(weight + 1) - 16500),
+        // where typical homophone gaps are 500-3,000 points and tone swings are 13,000 points.
+        // One pick (+3,500) lifts a word cleanly above its same-reading rivals, while bigram
+        // evidence (+5,000) carries stronger weight than raw frequency. sqrt tapers growth so
+        // heavy history can't overwhelm strong tone mismatches.
+        var score = 3_500 * sqrt(Double(freq[word, default: 0]))
         if let previous, let count = next[previous]?[word] {
-            score += 30_000 * sqrt(Double(count))
+            score += 5_000 * sqrt(Double(count))
         }
         return score
     }
@@ -219,7 +216,7 @@ final class UserLexicon: @unchecked Sendable {
     /// Bigram-only transition boost between adjacent words in a segmented phrase.
     func bigramBoost(previous: String?, word: String) -> Double {
         guard let previous, !previous.isEmpty, let count = next[previous]?[word] else { return 0 }
-        return 30_000 * sqrt(Double(count))
+        return 5_000 * sqrt(Double(count))
     }
 
     /// Predictions after a committed word.

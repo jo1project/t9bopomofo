@@ -3,6 +3,8 @@
 (mirrors Swift engine: InputEngine composing-buffer rules + T9SortFilter ranking)."""
 from __future__ import annotations
 
+import math
+import struct
 import sys
 from pathlib import Path
 
@@ -55,6 +57,103 @@ NEIGHBORS = {
 }
 
 
+LOG_NORM = 16_500.0
+FNV_OFFSET = 14695981039346656037
+FNV_PRIME = 1099511628211
+MASK64 = 0xFFFFFFFFFFFFFFFF
+
+
+def unigram_score(weight: int) -> float:
+    """Mirrors PhraseSegmenter.unigramScore(weight:)."""
+    return 1_000.0 * math.log(max(weight, 0) + 1.0) - LOG_NORM
+
+
+def fnv1a64(*parts: str) -> int:
+    h = FNV_OFFSET
+    for idx, p in enumerate(parts):
+        if idx > 0:
+            h ^= 0x1F
+            h = (h * FNV_PRIME) & MASK64
+        for b in p.encode("utf-8"):
+            h ^= b
+            h = (h * FNV_PRIME) & MASK64
+    return h
+
+
+def load_ngram_v2(path: Path | None = None):
+    """Lightweight reader mirroring MappedNGram v2."""
+    data = (path or (DICT / "ngram.bin")).read_bytes()
+    magic, version, bi_cnt, tri_cnt, pred_cnt = struct.unpack_from("<5I", data, 0)
+    assert magic == 0x474E3954 and version == 2, (hex(magic), version)
+    bi_start = 20
+    tri_start = bi_start + bi_cnt * 12
+    pk_start = tri_start + tri_cnt * 12
+    pv_start = pk_start + pred_cnt * 16
+    max_end = 0
+    for i in range(pred_cnt):
+        _, first, cnt = struct.unpack_from("<QII", data, pk_start + i * 16)
+        if first + cnt > max_end:
+            max_end = first + cnt
+    str_start = pv_start + max_end * 8
+
+    def lookup_score(target_hash: int, start: int, count: int) -> int | None:
+        lo, hi = 0, count
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            h, s = struct.unpack_from("<Qi", data, start + mid * 12)
+            if h == target_hash:
+                return s
+            if h < target_hash:
+                lo = mid + 1
+            else:
+                hi = mid
+        return None
+
+    def score(prev2: str | None, prev1: str | None, word: str) -> float:
+        if prev2 and prev1 and tri_cnt > 0:
+            s = lookup_score(fnv1a64(prev2, prev1, word), tri_start, tri_cnt)
+            if s is not None:
+                return float(s)
+        if prev1 and bi_cnt > 0:
+            s = lookup_score(fnv1a64(prev1, word), bi_start, bi_cnt)
+            if s is not None:
+                return float(s)
+        return 0.0
+
+    def predictions(word: str, limit: int = 8) -> list[str]:
+        if pred_cnt == 0 or not word:
+            return []
+        target = fnv1a64(word)
+        lo, hi = 0, pred_cnt
+        while lo < hi:
+            mid = (lo + hi) >> 1
+            h, first, cnt = struct.unpack_from("<QII", data, pk_start + mid * 16)
+            if h == target:
+                out = []
+                for idx in range(first, first + min(cnt, limit)):
+                    off, ln = struct.unpack_from("<II", data, pv_start + idx * 8)
+                    out.append(data[str_start + off : str_start + off + ln].decode("utf-8"))
+                return out
+            if h < target:
+                lo = mid + 1
+            else:
+                hi = mid
+        return []
+
+    return bi_cnt, tri_cnt, pred_cnt, score, predictions
+
+
+def is_soft_tone_match(typed: str, entry: str, syl_t9: str) -> bool:
+    """Mirrors InputEngine's soft sandhi and neutral-tone matching."""
+    if (typed == "˙" and entry == "q") or (typed == "q" and entry == "˙"):
+        return True
+    if syl_t9 == "19" and ((typed == "y" and entry == "w") or (typed == "w" and entry == "y")):
+        return True
+    if syl_t9 == "6" and typed in ("q", "w", "y") and entry in ("q", "w", "y"):
+        return True
+    return False
+
+
 def encode_syllable(raw: str) -> tuple[str, str | None]:
     chars = list(raw.strip())
     if not chars:
@@ -65,7 +164,8 @@ def encode_syllable(raw: str) -> tuple[str, str | None]:
         tone = TONE_MARKS[chars[-1]]
         chars.pop()
     elif chars and chars[-1] == "˙":
-        chars.pop()  # neutral tone: no anchor
+        chars.pop()
+        tone = "˙"  # mirrors SyllableCodec: neutral tone has its own anchor
 
     if tone is None and all(ord(c) in BOPOMOFO_BLOCK for c in chars):
         tone = "q"  # bare zhuyin syllable = tone 1
@@ -413,9 +513,8 @@ def test_you_beats_rao():
 def test_danshi_beats_chop():
     """但是 (a real phrase) must outrank a 但+事/但+試 chop of two common single chars.
 
-    libchewing single-char weights (word.csv) are on a much bigger scale than
-    phrase weights (tsi.csv) — mirrors InputEngine's proportional segPenalty
-    (path.weight * segCount * 0.75) instead of the old flat -200.
+    Mirrors PhraseSegmenter's log-probability scoring: every segment pays `-LOG_NORM`,
+    so a single real phrase decisively beats any two-segment chop.
     """
     entries = load_all()
     digits = encode_reading("ㄉㄢˋ ㄕˋ")
@@ -426,49 +525,58 @@ def test_danshi_beats_chop():
         if t9 == digits:
             best_weight[w] = max(wt, best_weight.get(w, 0))
     assert "但是" in best_weight, "但是 missing from dict"
-    phrase_score = best_weight["但是"]
+    phrase_score = unigram_score(best_weight["但是"])
 
     def entries_for(t9: str) -> list[tuple[str, int]]:
         return [(w, wt) for w, r, t, wt in entries if t == t9]
 
-    best_chop = -1.0
+    best_chop = -1e18
     for split in range(1, len(digits)):
         left, right = digits[:split], digits[split:]
         for _, lw in entries_for(left):
             for _, rw in entries_for(right):
-                chop_weight = min(lw, rw)
-                chop_score = chop_weight - chop_weight * 1 * 0.75
+                chop_score = unigram_score(lw) + unigram_score(rw)
                 best_chop = max(best_chop, chop_score)
 
-    assert best_chop >= 0, "no chop candidates found"
+    assert best_chop > -1e17, "no chop candidates found"
     assert phrase_score > best_chop, (phrase_score, best_chop)
-    print("danshi_beats_chop OK", phrase_score, ">", best_chop)
+    print("danshi_beats_chop OK", f"{phrase_score:.1f} > {best_chop:.1f}")
 
 
-def tone_score_by_position(tone_marks, tones: str, syllable_lengths: list[int]) -> float:
+def tone_score_by_position(tone_marks, tones: str, syllable_lengths: list[int], t9: str = "") -> float:
     """Mirrors InputEngine.toneScore: match each (digits-at-press, tone) mark to the
-    candidate's own syllable boundary at that digit count, not by press order."""
+    candidate's own syllable boundary at that digit count, with soft sandhi tolerance."""
     if not tone_marks:
         return 0.0
     if len(tones) != len(syllable_lengths):
         return 0.0
     bonus = 0.0
     for at_digits, tone in tone_marks:
-        # Same allocation-free scan as the Swift: stop at the first boundary >= the press.
+        if at_digits <= 0:
+            continue
         entry_tone = None
+        matched_t9 = ""
         boundary = 0
+        rel_start = 0
         for length, t in zip(syllable_lengths, tones):
             boundary += length
             if boundary >= at_digits:
                 if boundary == at_digits:
                     entry_tone = t
+                    matched_t9 = t9[rel_start:boundary] if t9 else ""
                 break
+            rel_start = boundary
         if entry_tone is None:
-            bonus -= 500
+            bonus -= 3_000
             continue
         if entry_tone == "-":
             continue
-        bonus += 12_000 if tone == entry_tone else -18_000
+        if tone == entry_tone:
+            bonus += 4_000
+        elif is_soft_tone_match(tone, entry_tone, matched_t9):
+            bonus += 1_500
+        else:
+            bonus -= 9_000
     return bonus
 
 
@@ -477,12 +585,8 @@ def test_jietu_tone_position_alignment():
 
     User types 截's 3 digits ("260"), presses 2nd tone right away (intending it for
     截, not the 圖 that follows), then types 圖's 2 digits ("49") with no further tone
-    press (圖 is unambiguously 2nd tone already). The old toneScore compared typed
-    tones against a candidate's tones *from the right* (last press vs last syllable),
-    so with only one tone typed it always landed on 圖 — which is 2nd tone in every
-    candidate regardless of which 260-homophone (接/皆/街/截) was chosen. Tone scoring
-    then couldn't tell 截 apart from its much higher-weight tone-1 homophones at all,
-    so raw weight decided it and a chop of 接+圖 (weight 19429) buried 截+圖 (1253).
+    press. Tone scoring matches by digit position, so 截+圖 beats 接/皆/街+圖 under the
+    new log-probability + tone-score formula.
     """
     entries = load_all()
     jie_reading, tu_reading = "ㄐㄧㄝˊ", "ㄊㄨˊ"
@@ -503,15 +607,14 @@ def test_jietu_tone_position_alignment():
     syllable_lengths = [3, 2]  # 截/接 (3 digits) + 圖 (2 digits)
 
     def score(first_weight: int, first_tone: str) -> float:
-        min_w = min(first_weight, tu_w)
-        seg_penalty = min_w * 1 * 0.75  # same proportional segPenalty as danshi_beats_chop
-        tone_bonus = tone_score_by_position(tone_marks, first_tone + "w", syllable_lengths)
-        return (min_w - seg_penalty) + tone_bonus
+        base = unigram_score(first_weight) + unigram_score(tu_w)
+        tone_bonus = tone_score_by_position(tone_marks, first_tone + "w", syllable_lengths, "26049")
+        return base + tone_bonus
 
     jie2_score = score(jie2_w, "w")   # 截 + 圖
     jie1_score = score(jie1_w, "q")   # 接/皆/街 + 圖
     assert jie2_score > jie1_score, (jie2_score, jie1_score)
-    print("jietu_tone_position_alignment OK", jie2_score, ">", jie1_score)
+    print("jietu_tone_position_alignment OK", f"{jie2_score:.1f} > {jie1_score:.1f}")
 
 
 def test_fullcoverage_survives_tone_press():
@@ -592,47 +695,68 @@ def test_chi_reachable_with_tone():
     print("chi_reachable_with_tone OK", chi_score)
 
 
-def n_best(digits, entries, tone_marks, limit=8, beam=24):
-    """Mirrors PhraseSegmenter.nBest with InputEngine's tone bonus: prune before extending,
-    rank by (fewer segments, min weight + tone bonus), score tones before the per-span cut."""
+def n_best(digits, entries, tone_marks, limit=8, beam=32, ng_score_fn=None):
+    """Mirrors PhraseSegmenter.nBest with log-probability scoring, soft tone sandhi,
+    no pre-truncation on toned spans, and N-gram transition bonuses."""
     by_t9: dict[str, list] = {}
     for e in sorted(entries, key=lambda e: -e[3]):
         by_t9.setdefault(e[2], []).append(e)
 
-    def seg_bonus(reading, offset):
+    def seg_bonus(reading, t9, offset):
         parts = [encode_syllable(s) for s in reading.split(" ") if s]
         boundary, at = offset, {}
+        rel_start = 0
         for d, t in parts:
             boundary += len(d)
-            at[boundary] = t or "-"
+            at[boundary] = (t or "-", t9[rel_start:rel_start + len(d)])
+            rel_start += len(d)
         bonus = 0.0
         for d, t in tone_marks:
             if not offset < d <= boundary:
                 continue
             if d not in at:
-                bonus -= 500
-            elif at[d] != "-":
-                bonus += 12_000 if at[d] == t else -18_000
+                bonus -= 3_000
+            else:
+                et, syl_t9 = at[d]
+                if et == "-":
+                    continue
+                if et == t:
+                    bonus += 4_000
+                elif is_soft_tone_match(t, et, syl_t9):
+                    bonus += 1_500
+                else:
+                    bonus -= 9_000
         return bonus
 
-    def rank(p):
-        return (len(p[0]), -(p[1] + p[2]))
+    def path_score(p):
+        return p[1] + p[2] + p[3]
 
     dp = [[] for _ in range(len(digits) + 1)]
-    dp[0] = [((), 0, 0.0)]  # (words, min weight, bonus sum)
+    dp[0] = [((), 0.0, 0.0, 0.0)]  # (words, log_weight_sum, tone_bonus_sum, transition_sum)
     for i in range(len(digits)):
         if not dp[i]:
             continue
-        dp[i] = sorted(dp[i], key=rank)[:beam]
+        dp[i] = sorted(dp[i], key=lambda p: (-path_score(p), len(p[0])))[:beam]
         hits = []
         for n in range(1, min(12, len(digits) - i) + 1):
-            scored = [(e, seg_bonus(e[1], i)) for e in by_t9.get(digits[i:i + n], [])[:120]]
-            hits += sorted(scored, key=lambda x: -(x[0][3] + x[1]))[:16]
-        for words, w, b in dp[i]:
-            for e, eb in hits:
-                dp[i + len(e[2])].append((words + (e[0],), e[3] if not words else min(w, e[3]), b + eb))
+            bucket = by_t9.get(digits[i:i + n], [])
+            if not bucket:
+                continue
+            has_tone = any(i < md <= i + n for md, _ in tone_marks)
+            cand_slice = bucket if has_tone else bucket[:64]
+            scored = [
+                (e, unigram_score(e[3]), seg_bonus(e[1], e[2], i))
+                for e in cand_slice
+            ]
+            hits += sorted(scored, key=lambda x: -(x[1] + x[2]))[:16]
+        for words, lw, tb, trans in dp[i]:
+            prev1 = words[-1] if words else None
+            prev2 = words[-2] if len(words) >= 2 else None
+            for e, eu, eb in hits:
+                t_add = ng_score_fn(prev2, prev1, e[0]) if ng_score_fn else 0.0
+                dp[i + len(e[2])].append((words + (e[0],), lw + eu, tb + eb, trans + t_add))
     out = []
-    for words, _, _ in sorted(dp[-1], key=rank):
+    for words, _, _, _ in sorted(dp[-1], key=lambda p: (-path_score(p), len(p[0]))):
         text = "".join(words)
         if text not in out:
             out.append(text)
@@ -858,23 +982,22 @@ def test_preedit_shows_committed_and_remainder():
 def test_user_boost_promotes_picked_words():
     """User-lexicon learning must be VISIBLE in the bar. Two parts:
 
-    - Formula: boost = 20,000·√freq + 30,000·√bigram (sqrt-tapered; one pick already
-      beats the 5,000-40,000 corpus gaps between same-bucket rivals).
+    - Formula: boost = 3,500·√freq + 5,000·√bigram (recalibrated for the log-probability
+      unigram scale where homophone gaps are 500-3,000 points).
     - Structure: a partial span with history leaves the coverage round-robin — score only
-      reorders WITHIN a coverage bucket, so the old +4,000/pick was structurally invisible:
-      a picked 2-digit word stayed behind every longer span forever.
+      reorders WITHIN a coverage bucket, so a boosted short span jumps ahead of longer spans.
     """
     from math import sqrt
 
     def boost(freq_count: float, bigram_count: float | None) -> float:
-        score = 20_000 * sqrt(freq_count) if freq_count else 0.0
+        score = 3_500 * sqrt(freq_count) if freq_count else 0.0
         if bigram_count:
-            score += 30_000 * sqrt(bigram_count)
+            score += 5_000 * sqrt(bigram_count)
         return score
 
-    assert boost(1, None) == 20_000
-    assert boost(2, None) == 20_000 * sqrt(2)
-    assert boost(0, 1) == 30_000
+    assert boost(1, None) == 3_500
+    assert boost(2, None) == 3_500 * sqrt(2)
+    assert boost(0, 1) == 5_000
     # taper: 25 picks grow slower than linear would
     assert boost(25, None) < boost(1, None) * 25
 
@@ -882,13 +1005,10 @@ def test_user_boost_promotes_picked_words():
     for word, reading, t9, weight in load_all():
         by_t9.setdefault(t9, []).append((word, weight))
 
-    # 你(ㄋㄧˇ)=76  好(ㄏㄠˇ)=88  嗎(ㄇㄚ)=71 — retyping 你好嗎 = 768871, word-by-word.
-    # Spans are input PREFIXES: 你 is a span of the fresh input; after picking 你 the
-    # remainder "8871" spans 好/好嗎; after picking 好, 嗎 ("71") becomes full coverage.
     digits = encode_reading("ㄋㄧˇ ㄏㄠˇ ㄇㄚ")
     assert digits == "768871", digits
-    freq = {"你": 2, "好": 1, "嗎": 1, "好嗎": 1}   # picked word-by-word before (你 twice)
-    bigram = {("你", "好"): 1, ("好", "嗎"): 1}     # the pairings that follow from that
+    freq = {"你": 2, "好": 1, "嗎": 1, "好嗎": 1}
+    bigram = {("你", "好"): 1, ("好", "嗎"): 1}
 
     def build(items_digits: str, prev: str | None, with_boost: bool) -> list:
         out = []
@@ -897,22 +1017,17 @@ def test_user_boost_promotes_picked_words():
                 b = 0.0
                 if with_boost:
                     if w in freq:
-                        b += 20_000 * sqrt(freq[w])
+                        b += 3_500 * sqrt(freq[w])
                     if prev and bigram.get((prev, w)):
-                        b += 30_000 * sqrt(bigram[(prev, w)])
-                out.append((w, n, float(wt) + b, b))
+                        b += 5_000 * sqrt(bigram[(prev, w)])
+                out.append((w, n, unigram_score(wt) + b, b))
         return sorted(out, key=lambda h: -h[2])
 
-    # Stage 1 — fresh run "768871", prev from the last session: 你 (freq 2) must come
-    # right after the full-coverage group instead of the tail of the round-robin.
     learned = t9_sort(build(digits, None, True), len(digits))
     full_texts = list(dict.fromkeys(w for w, n, _, _ in build(digits, None, True) if n == len(digits)))
     assert learned[:len(full_texts)] == full_texts, learned[:len(full_texts)]
     assert learned[len(full_texts)] == "你", learned[len(full_texts):len(full_texts) + 3]
 
-    # Stage 2 — 你 picked; remainder "8871" re-ranks with prev=你. 好 (freq+bigram
-    # = +50,000) must leave the round-robin: its raw weight (30,909) loses to 後
-    # (66,765) in the plain run, so history is what flips the bucket.
     rest = digits[2:]
     plain2 = t9_sort(build(rest, "你", False), len(rest))
     learned2 = t9_sort(build(rest, "你", True), len(rest))
@@ -920,9 +1035,6 @@ def test_user_boost_promotes_picked_words():
     assert learned2[len(full_texts2)] == "好", learned2[len(full_texts2):len(full_texts2) + 3]
     assert plain2.index("好") > learned2.index("好"), (plain2[:8], learned2[:8])
 
-    # Stage 3 — 好 picked; remainder "71" makes 嗎 full coverage: no structural change
-    # needed, the bigram boost must lift it to the top of the full group (plain run:
-    # 哪/那 at 32,190 outrank 嗎 at 26,437).
     rest3 = rest[2:]
     plain3 = t9_sort(build(rest3, "好", False), len(rest3))
     learned3 = t9_sort(build(rest3, "好", True), len(rest3))
@@ -937,72 +1049,186 @@ def test_user_phrase_hao_zao() -> None:
     digits = encode_reading("ㄏㄠˇ ㄗㄠˇ")
     assert digits == "8838", digits
 
-    # Simulate partial selection: 好 (cov=2) then 早 (cov=2)
     chunks = [("好", "ㄏㄠˇ", "88"), ("早", "ㄗㄠˇ", "38")]
     full_word = "".join(w for w, _, _ in chunks)
     full_reading = " ".join(r for _, r, _ in chunks)
     assert full_word == "好早"
     assert encode_reading(full_reading) == digits
 
-    # Verify user phrase entry ranks at the top of full-coverage candidates on retype
     by_t9: dict[str, list] = {}
     for word, reading, t9, weight in load_all():
         by_t9.setdefault(t9, []).append((word, weight))
 
     user_phrase_weight = 30_000 + 1 * 10_000
-    user_boost = 20_000.0  # freq["好早"] == 1 -> 20,000 * sqrt(1)
-    hits = [(w, float(wt)) for w, wt in by_t9.get(digits, [])]
-    hits.append((full_word, float(user_phrase_weight) + user_boost))
+    user_boost = 3_500.0  # freq["好早"] == 1 -> 3,500 * sqrt(1)
+    hits = [(w, unigram_score(wt)) for w, wt in by_t9.get(digits, [])]
+    hits.append((full_word, unigram_score(user_phrase_weight) + user_boost))
     hits.sort(key=lambda x: -x[1])
     assert hits[0][0] == "好早", hits[:5]
     print("user_phrase_hao_zao OK", hits[:3])
 
 
 def test_ngram_bin_lookup() -> None:
-    """Verify Resources/chewing/ngram.bin exists, matches T9NG v1 format, and binary-searches cleanly."""
-    import struct
+    """Verify Resources/chewing/ngram.bin exists, matches T9NG v2 format, and searches cleanly."""
+    bi_cnt, tri_cnt, pred_cnt, ng_score, ng_preds = load_ngram_v2()
+    assert bi_cnt > 10_000 and tri_cnt > 1_000 and pred_cnt > 1_000, (bi_cnt, tri_cnt, pred_cnt)
+    s_bushi = ng_score(None, "不", "是")
+    s_jintian = ng_score(None, "今天", "天氣")
+    assert s_bushi > 0, s_bushi
+    assert s_jintian > 0, s_jintian
+    print("ngram_bin_lookup OK", f"v2 bigrams={bi_cnt} trigrams={tri_cnt} pred_keys={pred_cnt} 今天→天氣={int(s_jintian)}")
 
-    ngram_path = DICT / "ngram.bin"
-    assert ngram_path.exists(), f"Missing {ngram_path}"
-    data = ngram_path.read_bytes()
-    magic, version, bi_cnt, tri_cnt = struct.unpack_from("<4I", data, 0)
-    assert magic == 0x474E3954, hex(magic)
-    assert version == 1, version
-    assert bi_cnt > 10_000 and tri_cnt > 1_000, (bi_cnt, tri_cnt)
-    assert len(data) == 16 + (bi_cnt + tri_cnt) * 12
 
-    fnv_offset = 14695981039346656037
-    fnv_prime = 1099511628211
-    mask64 = 0xFFFFFFFFFFFFFFFF
+def test_offline_ngram_predictions() -> None:
+    """Verify ngram.bin v2 forward next-word prediction index returns sensible Taiwanese suggestions."""
+    _, _, _, _, ng_preds = load_ngram_v2()
+    expected_nonempty = {
+        "今天": "天氣",
+        "不好": "意思",
+        "你好": "嗎",
+        "天氣": "不錯",
+        "幫我": "看一下",
+        "喝": "飲料",
+        "吃": "便當",
+        "沒": "關係",
+    }
+    for anchor, must_have in expected_nonempty.items():
+        preds = ng_preds(anchor, 8)
+        assert preds, f"No offline predictions for {anchor}"
+        if anchor in ("今天", "不好", "你好", "天氣", "幫我", "喝"):
+            assert must_have in preds, f"Expected {must_have!r} in predictions for {anchor}: {preds}"
+    print("offline_ngram_predictions OK", {k: ng_preds(k, 3) for k in ("今天", "不好", "天氣", "幫我")})
 
-    def fnv(*parts: str) -> int:
-        h = fnv_offset
-        for idx, p in enumerate(parts):
-            if idx > 0:
-                h ^= 0x1F
-                h = (h * fnv_prime) & mask64
-            for b in p.encode("utf-8"):
-                h ^= b
-                h = (h * fnv_prime) & mask64
-        return h
 
-    def lookup(target: int, start: int, count: int) -> int | None:
-        lo, hi = 0, count
-        while lo < hi:
-            mid = (lo + hi) >> 1
-            h, s = struct.unpack_from("<Qi", data, start + mid * 12)
-            if h == target:
-                return s
-            if h < target:
-                lo = mid + 1
-            else:
-                hi = mid
-        return None
+def test_log_prob_no_negative_penalty_inversion() -> None:
+    """3- and 4-segment sentences must never favor weight-0/1 junk chars over real high-freq words."""
+    entries = load_all()
+    _, _, _, ng_score, _ = load_ngram_v2()
+    cases = [
+        ("今天天氣不錯", "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄅㄨˊ ㄘㄨㄛˋ"),
+        ("我想喝飲料", "ㄨㄛˇ ㄒㄧㄤˇ ㄏㄜ ㄧㄣˇ ㄌㄧㄠˋ"),
+        ("幫我看一下", "ㄅㄤ ㄨㄛˇ ㄎㄢˋ ㄧ ㄒㄧㄚˋ"),
+        ("我今天要去上班", "ㄨㄛˇ ㄐㄧㄣ ㄊㄧㄢ ㄧㄠˋ ㄑㄩˋ ㄕㄤˋ ㄅㄢ"),
+    ]
+    for target, reading in cases:
+        digits = ""
+        marks = []
+        for syl in reading.split(" "):
+            d, t = encode_syllable(syl)
+            digits += d
+            if t:
+                marks.append((len(digits), t))
+        paths = n_best(digits, entries, marks, limit=8, ng_score_fn=ng_score)
+        assert paths[0] == target, (target, paths[:5])
+    print("log_prob_no_negative_penalty_inversion OK")
 
-    # Common collocation from chewing phrases (e.g. 不+行 or 不+是) should exist in bigrams
-    score_bushi = lookup(fnv("不", "是"), 16, bi_cnt)
-    assert score_bushi is not None and score_bushi > 0, score_bushi
-    print("ngram_bin_lookup OK", f"bigrams={bi_cnt} trigrams={tri_cnt} 不是={score_bushi}")
+
+def test_tone_sandhi_tolerance() -> None:
+    """Users typing dictionary 4th-tone 不 (ㄅㄨˋ) or neutral-tone 嗎 (ㄇㄚ˙) must still rank #1."""
+    entries = load_all()
+    _, _, _, ng_score, _ = load_ngram_v2()
+    cases = [
+        ("不是", "ㄅㄨˋ ㄕˋ"),
+        ("不要", "ㄅㄨˋ ㄧㄠˋ"),
+        ("不錯", "ㄅㄨˋ ㄘㄨㄛˋ"),
+        ("不是不行", "ㄅㄨˋ ㄕˋ ㄅㄨˋ ㄒㄧㄥˊ"),
+        ("你好嗎", "ㄋㄧˇ ㄏㄠˇ ㄇㄚ˙"),
+    ]
+    for target, reading in cases:
+        digits = ""
+        marks = []
+        for syl in reading.split(" "):
+            d, t = encode_syllable(syl)
+            digits += d
+            if t:
+                marks.append((len(digits), t))
+        paths = n_best(digits, entries, marks, limit=8, ng_score_fn=ng_score)
+        assert paths[0] == target, (target, paths[:5])
+    print("tone_sandhi_tolerance OK")
+
+
+def test_taiwan_daily_sentence_accuracy() -> None:
+    """Full 23-sentence Taiwanese daily conversation benchmark using enriched dict + ngram.bin v2."""
+    entries = load_all()
+    _, _, _, ng_score, _ = load_ngram_v2()
+    tests = [
+        ("你好嗎", "ㄋㄧˇ ㄏㄠˇ ㄇㄚ˙"),
+        ("我今天要去上班", "ㄨㄛˇ ㄐㄧㄣ ㄊㄧㄢ ㄧㄠˋ ㄑㄩˋ ㄕㄤˋ ㄅㄢ"),
+        ("你吃飽了嗎", "ㄋㄧˇ ㄔ ㄅㄠˇ ㄌㄜ˙ ㄇㄚ˙"),
+        ("等一下見", "ㄉㄥˇ ㄧ ㄒㄧㄚˋ ㄐㄧㄢˋ"),
+        ("我不知道", "ㄨㄛˇ ㄅㄨˋ ㄓ ㄉㄠˋ"),
+        ("好想睡覺", "ㄏㄠˇ ㄒㄧㄤˇ ㄕㄨㄟˋ ㄐㄧㄠˋ"),
+        ("你在幹嘛", "ㄋㄧˇ ㄗㄞˋ ㄍㄢˋ ㄇㄚˊ"),
+        ("明天見", "ㄇㄧㄥˊ ㄊㄧㄢ ㄐㄧㄢˋ"),
+        ("天氣很好", "ㄊㄧㄢ ㄑㄧˋ ㄏㄣˇ ㄏㄠˇ"),
+        ("我想喝飲料", "ㄨㄛˇ ㄒㄧㄤˇ ㄏㄜ ㄧㄣˇ ㄌㄧㄠˋ"),
+        ("真的假的", "ㄓㄣ ㄉㄜ˙ ㄐㄧㄚˇ ㄉㄜ˙"),
+        ("差不多", "ㄔㄚ ㄅㄨˋ ㄉㄨㄛ"),
+        ("吃晚餐", "ㄔ ㄨㄢˇ ㄘㄢ"),
+        ("回家了", "ㄏㄨㄟˊ ㄐㄧㄚ ㄌㄜ˙"),
+        ("沒問題", "ㄇㄟˊ ㄨㄣˋ ㄊㄧˊ"),
+        ("對不起", "ㄉㄨㄟˋ ㄅㄨˋ ㄑㄧˇ"),
+        ("我到了", "ㄨㄛˇ ㄉㄠˋ ㄌㄜ˙"),
+        ("不要緊", "ㄅㄨˊ ㄧㄠˋ ㄐㄧㄣˇ"),
+        ("幫我看一下", "ㄅㄤ ㄨㄛˇ ㄎㄢˋ ㄧ ㄒㄧㄚˋ"),
+        ("今天天氣不錯", "ㄐㄧㄣ ㄊㄧㄢ ㄊㄧㄢ ㄑㄧˋ ㄅㄨˊ ㄘㄨㄛˋ"),
+        ("不是不行", "ㄅㄨˋ ㄕˋ ㄅㄨˋ ㄒㄧㄥˊ"),
+        ("但是", "ㄉㄢˋ ㄕˋ"),
+        ("想一下", "ㄒㄧㄤˇ ㄧ ㄒㄧㄚˋ"),
+    ]
+    for with_tones, min_top1, min_top5 in ((True, 22, 23), (False, 15, 19)):
+        top1 = 0
+        top5 = 0
+        misses = []
+        for target, reading in tests:
+            digits = ""
+            marks = []
+            for syl in reading.split(" "):
+                d, t = encode_syllable(syl)
+                digits += d
+                if with_tones and t:
+                    marks.append((len(digits), t))
+            paths = n_best(digits, entries, marks, limit=8, ng_score_fn=ng_score)
+            rk = paths.index(target) + 1 if target in paths else None
+            if rk == 1:
+                top1 += 1
+            if rk is not None and rk <= 5:
+                top5 += 1
+            if rk != 1:
+                misses.append((target, rk, paths[:3]))
+        print(f"benchmark tones={with_tones}: Top-1={top1}/{len(tests)}, Top-5={top5}/{len(tests)}, misses={misses}")
+        assert top1 >= min_top1 and top5 >= min_top5, (with_tones, top1, top5, misses)
+    print("taiwan_daily_sentence_accuracy OK")
+
+
+def test_context_does_not_overwrite_last_committed() -> None:
+    """Mirrors InputEngine.requestNextWordPredictions(context:lastWord:hasNetworkAccess:):
+    `lastCommitted` must remain the last committed single word while `lastPredictionContext`
+    holds the full document tail for AI/LLM."""
+    last_committed = "你好"
+    last_pred_ctx = ""
+
+    def request(context: str, last_word: str | None = None):
+        nonlocal last_committed, last_pred_ctx
+        trimmed = context.strip()[-36:]
+        if last_word:
+            last_committed = last_word
+            anchor = last_word
+        else:
+            anchor = trimmed[-1:]
+        last_pred_ctx = trimmed
+        return anchor
+
+    anchor = request("今天天氣不錯我們等一下要去吃飯嗎你好", last_word="你好")
+    assert last_committed == "你好", last_committed
+    assert anchor == "你好", anchor
+    assert last_pred_ctx == "今天天氣不錯我們等一下要去吃飯嗎你好"
+
+    # Refreshing from document without a newly committed word must also preserve lastCommitted.
+    request("我剛打開另一個句子想接續打字")
+    assert last_committed == "你好", last_committed
+    assert last_pred_ctx == "我剛打開另一個句子想接續打字"
+    print("context_does_not_overwrite_last_committed OK")
 
 
 def main() -> int:
@@ -1023,6 +1249,11 @@ def main() -> int:
     test_user_boost_promotes_picked_words()
     test_user_phrase_hao_zao()
     test_ngram_bin_lookup()
+    test_offline_ngram_predictions()
+    test_log_prob_no_negative_penalty_inversion()
+    test_tone_sandhi_tolerance()
+    test_taiwan_daily_sentence_accuracy()
+    test_context_does_not_overwrite_last_committed()
     test_partial_commit_keeps_remainder()
     test_partial_commit_shifts_exact_tokens()
     test_backspace_uncommits_partial_selection()

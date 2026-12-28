@@ -1,7 +1,17 @@
 import Foundation
 
-/// Beam-search N-best segmentation over T9 digits.
+/// Beam-search N-best segmentation over T9 digits using log-probability scoring.
 enum PhraseSegmenter {
+    /// Log-probability normalization constant (~1000 * ln(N) tuned to corpus scale).
+    /// Every segment pays `-logNorm`, naturally favoring real multi-char phrases over chops
+    /// while still letting high-frequency multi-word sequences beat low-frequency junk phrases.
+    static let logNorm: Double = 16_500.0
+
+    /// Unified log-frequency unigram score for a single lexicon entry.
+    static func unigramScore(weight: Int) -> Double {
+        1_000.0 * log(Double(max(weight, 0)) + 1.0) - logNorm
+    }
+
     /// One segment plus the path it extends. Appending used to copy the whole entries array:
     /// 6k-14k paths per keystroke, each copying and retaining every entry's strings.
     final class Node: Sendable {
@@ -17,13 +27,15 @@ enum PhraseSegmenter {
         let last: Node?
         /// Segment count.
         let count: Int
-        /// Min entry weight, kept incrementally: sort comparators read this thousands of times
-        /// per keystroke, so it must not rebuild an array on every access.
-        let weight: Int
+        /// Sum of `unigramScore(weight:)` across all segments in the path.
+        let logWeightSum: Double
         /// Sum of the caller's per-entry bonus (tone match), so the beam can rank by it.
         let bonus: Double
         /// Sum of 2-gram / 3-gram and user transition bonuses between adjacent segments.
         let transitionBonus: Double
+        /// Total Viterbi/beam score combining unigram log-probs, tone bonuses, and transitions.
+        var totalScore: Double { logWeightSum + bonus + transitionBonus }
+
         /// Built on demand; only the handful of returned paths need it.
         var entries: [LexiconEntry] {
             var out: [LexiconEntry] = []
@@ -40,27 +52,30 @@ enum PhraseSegmenter {
         var tones: String { entries.map(\.tones).joined() }
         var syllableLengths: String { entries.map(\.syllableLengths).joined() }
 
-        static let empty = Path(last: nil, count: 0, weight: 0, bonus: 0, transitionBonus: 0)
+        static let empty = Path(last: nil, count: 0, logWeightSum: 0, bonus: 0, transitionBonus: 0)
 
-        private init(last: Node?, count: Int, weight: Int, bonus: Double, transitionBonus: Double) {
+        private init(last: Node?, count: Int, logWeightSum: Double, bonus: Double, transitionBonus: Double) {
             self.last = last
             self.count = count
-            self.weight = weight
+            self.logWeightSum = logWeightSum
             self.bonus = bonus
             self.transitionBonus = transitionBonus
         }
 
         func appending(_ e: LexiconEntry, bonus b: Double, transitionBonus tb: Double = 0) -> Path {
-            Path(last: Node(e, parent: last), count: count + 1,
-                 weight: count == 0 ? e.weight : min(weight, e.weight),
-                 bonus: bonus + b,
-                 transitionBonus: transitionBonus + tb)
+            Path(
+                last: Node(e, parent: last),
+                count: count + 1,
+                logWeightSum: logWeightSum + PhraseSegmenter.unigramScore(weight: e.weight),
+                bonus: bonus + b,
+                transitionBonus: transitionBonus + tb
+            )
         }
 
-        /// Fewer segments first (real words over chops), then weight + tone + n-gram transition bonus.
+        /// Higher total log-probability score wins; fewer segments breaks exact ties.
         static func better(_ a: Path, _ b: Path) -> Bool {
-            if a.count != b.count { return a.count < b.count }
-            return Double(a.weight) + a.bonus + a.transitionBonus > Double(b.weight) + b.bonus + b.transitionBonus
+            if a.totalScore != b.totalScore { return a.totalScore > b.totalScore }
+            return a.count < b.count
         }
     }
 
@@ -68,7 +83,9 @@ enum PhraseSegmenter {
         lexicon.exact(digits: digits).first
     }
 
-    /// Beam search for alternative segmentations (e.g. 不是+不行 vs 不是+不幸).
+    /// Beam search for N-best segmentations (e.g. 不是+不行 vs 不是+不幸).
+    /// - Parameter hasToneInSpan: returns true when any typed tone mark falls inside `(start, end]`,
+    ///   disabling pre-tone-scoring bucket truncation so low-frequency toned chars (e.g. 吃) survive.
     /// - Parameter bonus: extra score for an entry starting at a digit offset (tone match).
     /// - Parameter transitionBonus: 2-gram / 3-gram transition score given `(prev2, prev1, curr)`.
     static func nBest(
@@ -76,8 +93,9 @@ enum PhraseSegmenter {
         lexicon: DictionaryLoader,
         limit: Int = 6,
         maxWordKeys: Int = 12,
-        beam: Int = 24,
+        beam: Int = 32,
         initialPrev: String? = nil,
+        hasToneInSpan: (Int, Int) -> Bool = { _, _ in false },
         extraEntries: (String) -> [LexiconEntry] = { _ in [] },
         transitionBonus: (String?, String?, String) -> Double = { _, _, _ in 0 },
         bonus: (LexiconEntry, Int) -> Double = { _, _ in 0 }
@@ -91,24 +109,26 @@ enum PhraseSegmenter {
 
         for i in 0..<chars.count {
             guard !dp[i].isEmpty else { continue }
-            // Prune before extending. Pruning after (the old way) first built up to
-            // 24 paths × 720 hits per position, which was the lag on long input, and ranked
-            // by raw min weight, which dropped 想 from 想一下 before tones could count.
             if dp[i].count > beam {
                 dp[i] = Array(dp[i].sorted(by: Path.better).prefix(beam))
             }
             // Same T9 key covers several zhuyin symbols (e.g. ㄔㄘㄣㄧ on key 6), so a short
-            // span has hundreds of homophones. Score tones before cutting per span, so the
-            // homophone with the typed tone survives the cut.
+            // span has hundreds of homophones. Skip pre-truncation whenever a typed tone mark
+            // lands in the span, so the right-tone homophone survives before cutting to top 16.
             var hits: [(entry: LexiconEntry, bonus: Double)] = []
             for len in 1...min(maxWordKeys, chars.count - i) {
                 let span = String(chars[i..<(i + len)])
-                let combined = extraEntries(span) + lexicon.exact(digits: span, limit: 120)
-                let scored = combined.map { ($0, bonus($0, i)) }
+                let lookupLimit = hasToneInSpan(i, i + len) ? Int.max : 64
+                let combined = extraEntries(span) + lexicon.exact(digits: span, limit: lookupLimit)
+                guard !combined.isEmpty else { continue }
+                let scored = combined.map { entry -> (entry: LexiconEntry, bonus: Double, total: Double) in
+                    let b = bonus(entry, i)
+                    return (entry, b, unigramScore(weight: entry.weight) + b)
+                }
                 hits += scored
-                    .sorted { Double($0.0.weight) + $0.1 > Double($1.0.weight) + $1.1 }
+                    .sorted { $0.total > $1.total }
                     .prefix(16)
-                    .map { (entry: $0.0, bonus: $0.1) }
+                    .map { (entry: $0.entry, bonus: $0.bonus) }
             }
             for prev in dp[i] {
                 let prev1 = prev.last?.entry.word ?? initialPrev

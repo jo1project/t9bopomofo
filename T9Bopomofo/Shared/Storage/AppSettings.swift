@@ -1,5 +1,37 @@
 import Foundation
 
+/// Preferred AI next-word prediction source.
+enum AIPredictionMode: String, CaseIterable, Identifiable, Codable {
+    case auto
+    case appleIntelligence
+    case cloudLLM
+    case off
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .auto: return "自動（優先 Apple AI）"
+        case .appleIntelligence: return "僅 Apple 系統 AI（離線）"
+        case .cloudLLM: return "僅自訂雲端 LLM"
+        case .off: return "關閉 AI 聯想（僅本機詞庫）"
+        }
+    }
+
+    var note: String {
+        switch self {
+        case .auto:
+            return "支援 Apple Intelligence 的機型自動使用系統端側 AI（免 API Key、離線）；不支援的機型若已設定雲端 LLM 則自動切換。"
+        case .appleIntelligence:
+            return "僅使用 Apple 系統內建端側模型預測；不支援時僅顯示本機詞庫與離線聯想。"
+        case .cloudLLM:
+            return "忽略系統 AI，僅使用下方設定的 OpenAI 相容 API。"
+        case .off:
+            return "停用所有 AI 聯想，只顯示本機個人詞庫與內建離線聯想。"
+        }
+    }
+}
+
 /// Shared settings in App Group (host app + keyboard).
 /// Also mirrors to a JSON file so unsigned / flaky App Group UserDefaults still sync.
 /// API key prefers Keychain; file/UserDefaults keep a non-secret presence flag for diagnostics.
@@ -13,6 +45,7 @@ final class AppSettings: @unchecked Sendable {
     private let apiKeyAccount = "llm_api_key"
 
     private enum Key {
+        static let aiPredictionMode = "settings_ai_prediction_mode_v1"
         static let llmEnabled = "settings_llm_enabled_v1"
         static let llmBaseURL = "settings_llm_base_url_v1"
         static let llmAPIKey = "settings_llm_api_key_v1" // legacy mirror only
@@ -25,6 +58,7 @@ final class AppSettings: @unchecked Sendable {
     }
 
     private struct FilePayload: Codable {
+        var aiPredictionMode: String
         var llmEnabled: Bool
         var llmBaseURL: String
         var llmAPIKey: String
@@ -36,11 +70,13 @@ final class AppSettings: @unchecked Sendable {
         var keyboardTheme: String
 
         enum CodingKeys: String, CodingKey {
+            case aiPredictionMode
             case llmEnabled, llmBaseURL, llmAPIKey, llmModel, iCloudAutoBackup
             case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled, keyboardTheme
         }
 
         init(
+            aiPredictionMode: String = AIPredictionMode.auto.rawValue,
             llmEnabled: Bool,
             llmBaseURL: String,
             llmAPIKey: String,
@@ -51,6 +87,7 @@ final class AppSettings: @unchecked Sendable {
             soundsEnabled: Bool,
             keyboardTheme: String
         ) {
+            self.aiPredictionMode = aiPredictionMode
             self.llmEnabled = llmEnabled
             self.llmBaseURL = llmBaseURL
             self.llmAPIKey = llmAPIKey
@@ -64,6 +101,7 @@ final class AppSettings: @unchecked Sendable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            aiPredictionMode = try c.decodeIfPresent(String.self, forKey: .aiPredictionMode) ?? AIPredictionMode.auto.rawValue
             llmEnabled = try c.decodeIfPresent(Bool.self, forKey: .llmEnabled) ?? false
             llmBaseURL = try c.decodeIfPresent(String.self, forKey: .llmBaseURL) ?? ""
             llmAPIKey = try c.decodeIfPresent(String.self, forKey: .llmAPIKey) ?? ""
@@ -106,6 +144,21 @@ final class AppSettings: @unchecked Sendable {
             .containerURL(forSecurityApplicationGroupIdentifier: suite)?
             .appendingPathComponent("SharedLibrary", isDirectory: true)
             .appendingPathComponent("llm_settings.json")
+    }
+
+    var aiPredictionMode: AIPredictionMode {
+        get {
+            reloadFromDiskIfNeeded()
+            if let fileCache, let mode = AIPredictionMode(rawValue: fileCache.aiPredictionMode) {
+                return mode
+            }
+            if let raw = defaults.string(forKey: Key.aiPredictionMode),
+               let mode = AIPredictionMode(rawValue: raw) {
+                return mode
+            }
+            return .auto
+        }
+        set { update { $0.aiPredictionMode = newValue.rawValue } }
     }
 
     var llmEnabled: Bool {
@@ -249,7 +302,9 @@ final class AppSettings: @unchecked Sendable {
         } else {
             parts.append("設定檔：無容器路徑")
         }
-        parts.append(llmEnabled ? "開關：開" : "開關：關")
+        parts.append("預測模式：\(aiPredictionMode.displayName)")
+        parts.append("Apple 系統 AI：\(AppleFoundationPredictor.statusDescription)")
+        parts.append(llmEnabled ? "雲端 LLM 開關：開" : "雲端 LLM 開關：關")
         parts.append(hasUsableAPIKey ? "Key：已填" : "Key：未填／鍵盤讀不到")
         parts.append("Model：\(llmModel)")
         parts.append(fuzzyNeighborEnabled ? "臨近鍵容錯：開" : "臨近鍵容錯：關")
@@ -261,6 +316,7 @@ final class AppSettings: @unchecked Sendable {
         defer { lock.unlock() }
         fileCache = readFileUnlocked()
         if let payload = fileCache {
+            defaults.set(payload.aiPredictionMode, forKey: Key.aiPredictionMode)
             defaults.set(payload.llmEnabled, forKey: Key.llmEnabled)
             defaults.set(payload.llmBaseURL, forKey: Key.llmBaseURL)
             defaults.set(payload.llmModel, forKey: Key.llmModel)
@@ -306,6 +362,7 @@ final class AppSettings: @unchecked Sendable {
 
     private func currentPayload() -> FilePayload {
         fileCache ?? FilePayload(
+            aiPredictionMode: defaults.string(forKey: Key.aiPredictionMode) ?? AIPredictionMode.auto.rawValue,
             llmEnabled: defaults.bool(forKey: Key.llmEnabled),
             llmBaseURL: defaults.string(forKey: Key.llmBaseURL) ?? "",
             llmAPIKey: KeychainStore.get(account: apiKeyAccount) == nil ? (defaults.string(forKey: Key.llmAPIKey) ?? "") : "•keychain•",
@@ -326,6 +383,7 @@ final class AppSettings: @unchecked Sendable {
         var payload = currentPayload()
         body(&payload)
         fileCache = payload
+        defaults.set(payload.aiPredictionMode, forKey: Key.aiPredictionMode)
         defaults.set(payload.llmEnabled, forKey: Key.llmEnabled)
         defaults.set(payload.llmBaseURL, forKey: Key.llmBaseURL)
         defaults.set(payload.llmModel, forKey: Key.llmModel)

@@ -246,17 +246,70 @@ final class InputEngine: ObservableObject {
         return text
     }
 
-    private func applyLocalPredictions(after text: String) {
-        let preds = userLexicon.predictions(after: text)
-        candidates = preds.enumerated().map { idx, w in
-            Candidate(id: "pred-\(idx)-\(w)", text: w, reading: "", score: 1000 - Double(idx), source: .prediction)
+    private func applyLocalPredictions(after anchor: String) {
+        guard !anchor.isEmpty else {
+            candidates = []
+            onCandidatesChanged?()
+            return
         }
+        var out: [Candidate] = []
+        var seen = Set<String>()
+        let userPreds = userLexicon.predictions(after: anchor, limit: 6)
+        for (idx, w) in userPreds.enumerated() where seen.insert(w).inserted {
+            out.append(Candidate(
+                id: "pred-\(idx)-\(w)",
+                text: w,
+                reading: "",
+                score: 1000 - Double(idx),
+                source: .prediction
+            ))
+        }
+        if out.count < 8, let staticPreds = ngram?.predictions(after: anchor, limit: 8) {
+            for (idx, w) in staticPreds.enumerated() where out.count < 8 && seen.insert(w).inserted {
+                out.append(Candidate(
+                    id: "ngpred-\(idx)-\(w)",
+                    text: w,
+                    reading: "",
+                    score: 950 - Double(idx),
+                    source: .prediction
+                ))
+            }
+        }
+        candidates = out
         onCandidatesChanged?()
     }
 
-    /// Ask for next-word suggestions. `context` should be the latest committed text
-    /// (or a short document tail). Requires Full Access for network.
-    func requestNextWordPredictions(context: String, hasNetworkAccess: Bool) {
+    /// Finds the best local prediction anchor from a document tail by checking suffixes
+    /// (length 3 → 2 → 1) against user history and the offline ngram.bin v2 index.
+    private func resolveLocalAnchor(from context: String) -> String {
+        guard !context.isEmpty else { return "" }
+        if !userLexicon.predictions(after: context, limit: 1).isEmpty
+            || !(ngram?.predictions(after: context, limit: 1).isEmpty ?? true) {
+            return context
+        }
+        for len in stride(from: min(3, context.count), through: 1, by: -1) {
+            let suffix = String(context.suffix(len))
+            if !userLexicon.predictions(after: suffix, limit: 1).isEmpty {
+                return suffix
+            }
+        }
+        for len in stride(from: min(3, context.count), through: 1, by: -1) {
+            let suffix = String(context.suffix(len))
+            if !(ngram?.predictions(after: suffix, limit: 1).isEmpty ?? true) {
+                return suffix
+            }
+        }
+        return lastCommitted.isEmpty ? String(context.suffix(1)) : lastCommitted
+    }
+
+    /// Ask for next-word suggestions without polluting `lastCommitted` (which stays the last
+    /// single committed word for bigram learning and local predictions).
+    /// - Parameters:
+    ///   - context: Short document tail for semantic AI prediction (up to 36 chars).
+    ///   - lastWord: The exact word just committed, if known. Pass nil when refreshing from
+    ///     an existing document tail so suffix lookup picks the best local anchor.
+    ///   - hasNetworkAccess: True when keyboard has Full Access (required for cloud LLM).
+    func requestNextWordPredictions(context: String, lastWord: String? = nil, hasNetworkAccess: Bool) {
         let trimmed = Self.normalizeContext(context)
         guard !trimmed.isEmpty else {
             predictionStatus = ""
@@ -264,69 +317,140 @@ final class InputEngine: ObservableObject {
         }
         guard !isComposing else { return }
 
-        lastCommitted = trimmed
+        // Keep `lastCommitted` as the actual last word — NEVER overwrite it with the full
+        // document tail, otherwise bigram learning & local predictions break after every commit.
+        let anchor: String
+        if let lastWord, !lastWord.isEmpty {
+            lastCommitted = lastWord
+            anchor = lastWord
+        } else {
+            anchor = resolveLocalAnchor(from: trimmed)
+        }
         lastPredictionContext = trimmed
-        applyLocalPredictions(after: trimmed)
-        scheduleLLMPredictions(after: trimmed, hasNetworkAccess: hasNetworkAccess)
+        applyLocalPredictions(after: anchor)
+        scheduleAIPredictions(after: trimmed, hasNetworkAccess: hasNetworkAccess)
     }
 
     private static func normalizeContext(_ raw: String) -> String {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return "" }
-        // Prefer last ~24 chars / last short clause for LLM context.
-        if t.count <= 24 { return t }
-        return String(t.suffix(24))
+        // Keep last ~36 chars for richer on-device / cloud AI context.
+        if t.count <= 36 { return t }
+        return String(t.suffix(36))
     }
 
-    private func scheduleLLMPredictions(after text: String, hasNetworkAccess: Bool = true) {
+    private enum ActiveAIProvider {
+        case appleIntelligence
+        case cloudLLM
+    }
+
+    private func scheduleAIPredictions(after text: String, hasNetworkAccess: Bool = true) {
         llmTask?.cancel()
-        // No reloadFromDisk() here: it hit the Keychain 2-3x on the main thread on every commit.
-        // The getters already re-read the settings file when its mtime moves.
-        guard AppSettings.shared.llmEnabled else {
+        let settings = AppSettings.shared
+        let mode = settings.aiPredictionMode
+        let appleReady = AppleFoundationPredictor.isAvailable
+        let cloudConfigured = settings.llmEnabled && settings.hasUsableAPIKey
+
+        let provider: ActiveAIProvider?
+        switch mode {
+        case .off:
             predictionStatus = ""
             onCandidatesChanged?()
             return
-        }
-        guard AppSettings.shared.hasUsableAPIKey else {
-            predictionStatus = "LLM未設定API Key"
-            onCandidatesChanged?()
-            return
-        }
-        guard hasNetworkAccess else {
-            predictionStatus = "需開啟「完整取用」才能LLM"
-            onCandidatesChanged?()
-            return
+        case .appleIntelligence:
+            if appleReady {
+                provider = .appleIntelligence
+            } else {
+                predictionStatus = ""
+                onCandidatesChanged?()
+                return
+            }
+        case .auto:
+            if appleReady {
+                provider = .appleIntelligence
+            } else if cloudConfigured && hasNetworkAccess {
+                provider = .cloudLLM
+            } else {
+                predictionStatus = ""
+                onCandidatesChanged?()
+                return
+            }
+        case .cloudLLM:
+            guard settings.llmEnabled else {
+                predictionStatus = ""
+                onCandidatesChanged?()
+                return
+            }
+            guard settings.hasUsableAPIKey else {
+                predictionStatus = "LLM未設定API Key"
+                onCandidatesChanged?()
+                return
+            }
+            guard hasNetworkAccess else {
+                predictionStatus = "需開啟「完整取用」才能LLM"
+                onCandidatesChanged?()
+                return
+            }
+            provider = .cloudLLM
         }
 
-        predictionStatus = "LLM…"
-        onCandidatesChanged?()
+        guard let activeProvider = provider else { return }
         let local = candidates.filter { $0.source != .llm }
+        // Only show loading indicator when the bar has no instant local predictions yet.
+        if local.isEmpty {
+            predictionStatus = activeProvider == .appleIntelligence ? "AI…" : "LLM…"
+            onCandidatesChanged?()
+        } else {
+            predictionStatus = ""
+        }
+
         let token = text
         llmTask = Task { [weak self] in
-            let result = await LLMPredictor.shared.suggestDetailed(after: token, limit: 5)
+            // Debounce rapid consecutive commits to reduce rate-limiting and wasted calls.
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+
+            let words: [String]
+            let errorMessage: String?
+            switch activeProvider {
+            case .appleIntelligence:
+                let result = await AppleFoundationPredictor.shared.suggestDetailed(after: token, limit: 5)
+                words = result.words
+                errorMessage = result.errorMessage
+            case .cloudLLM:
+                let result = await LLMPredictor.shared.suggestDetailed(after: token, limit: 5)
+                words = result.words
+                errorMessage = result.errorMessage
+            }
+
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
                 // Only apply if still idle and context matches.
                 guard !self.isComposing, self.lastPredictionContext == token else { return }
-                if result.words.isEmpty {
-                    self.predictionStatus = result.errorMessage.map { "LLM失敗：\($0)" } ?? "LLM無結果"
+                if words.isEmpty {
+                    // Apple AI guardrails / unavailability fail silently so typing stays clean.
+                    if activeProvider == .appleIntelligence {
+                        self.predictionStatus = ""
+                    } else {
+                        self.predictionStatus = errorMessage.map { "LLM失敗：\($0)" } ?? "LLM無結果"
+                    }
                     self.onCandidatesChanged?()
                     return
                 }
                 var seen = Set(local.map(\.text))
                 var merged = local
-                for (i, w) in result.words.enumerated() where !seen.contains(w) {
+                for (i, w) in words.enumerated() where !seen.contains(w) {
                     seen.insert(w)
                     merged.append(Candidate(
                         id: "llm-\(i)-\(w)",
                         text: w,
-                        reading: "LLM",
+                        reading: activeProvider == .appleIntelligence ? "AI" : "LLM",
                         score: 900 - Double(i),
                         source: .llm
                     ))
                 }
-                // ponytail: sort by score (local predictions first, then LLM)
+                // Sort by score (local predictions first, then AI/LLM).
                 self.candidates = merged.sorted { $0.score > $1.score }
                 self.predictionStatus = ""
                 self.onCandidatesChanged?()
@@ -364,10 +488,7 @@ final class InputEngine: ObservableObject {
 
         guard !composingDigits.isEmpty else {
             if !lastCommitted.isEmpty {
-                let preds = userLexicon.predictions(after: lastCommitted)
-                candidates = preds.enumerated().map { idx, w in
-                    Candidate(id: "pred-\(idx)-\(w)", text: w, reading: "", score: 1000 - Double(idx), source: .prediction)
-                }
+                applyLocalPredictions(after: lastCommitted)
             } else {
                 candidates = []
             }
@@ -393,8 +514,8 @@ final class InputEngine: ObservableObject {
                 // Boost is kept separate from the total score: T9SortFilter uses it to
                 // promote learned partial spans past the coverage round-robin.
                 let boost = userLexicon.boost(for: e.word, previous: prev)
-                let score = Double(e.weight)
-                    + toneScore(tones: e.tones, syllableLengths: e.syllableLengths)
+                let score = PhraseSegmenter.unigramScore(weight: e.weight)
+                    + toneScore(tones: e.tones, syllableLengths: e.syllableLengths, t9: e.t9)
                     + boost
                 if coverage == digits.utf8.count {
                     fullHits.append((e, score, boost))
@@ -419,14 +540,14 @@ final class InputEngine: ObservableObject {
 
         if let phrase = PhraseSegmenter.bestPhrase(digits: digits, lexicon: lexicon),
            !violatesExactTokens(phrase.reading) {
-            let toneBonus = toneScore(tones: phrase.tones, syllableLengths: phrase.syllableLengths)
+            let toneBonus = toneScore(tones: phrase.tones, syllableLengths: phrase.syllableLengths, t9: phrase.t9)
             let userBoost = userLexicon.boost(for: phrase.word, previous: prev)
             items.append(T9SortFilter.Item(
                 candidate: Candidate(
                     id: "ph-\(phrase.word)-\(phrase.reading)",
                     text: phrase.word,
                     reading: phrase.reading,
-                    score: Double(phrase.weight) + 500 + toneBonus + userBoost,
+                    score: PhraseSegmenter.unigramScore(weight: phrase.weight) + 200 + toneBonus + userBoost,
                     source: .exact,
                     coverage: digits.count
                 ),
@@ -437,38 +558,34 @@ final class InputEngine: ObservableObject {
             ))
         }
 
-        // Tone-aware + N-gram beam: combines static 2-gram/3-gram transitions and user bigrams
-        // so natural collocations survive beam pruning and rank above random homophone chops.
+        // Log-probability + tone-aware + N-gram beam search: every segment pays `-logNorm`
+        // inside `logWeightSum`, naturally preferring real phrases over chops while still
+        // letting high-frequency multi-word sentences beat low-frequency junk phrases.
         let paths = PhraseSegmenter.nBest(
             digits: digits,
             lexicon: lexicon,
             limit: 8,
             initialPrev: prev,
+            hasToneInSpan: { [toneMarks] start, end in
+                toneMarks.contains { $0.digits > start && $0.digits <= end }
+            },
             extraEntries: { span in userLexicon.phrases(exact: span) },
             transitionBonus: { [ngram, userLexicon] prev2, prev1, curr in
                 (ngram?.score(prev2: prev2, prev1: prev1, word: curr) ?? 0)
                     + userLexicon.bigramBoost(previous: prev1, word: curr)
             },
             bonus: { e, start in
-                toneScore(tones: e.tones, syllableLengths: e.syllableLengths, offset: start)
+                toneScore(tones: e.tones, syllableLengths: e.syllableLengths, t9: e.t9, offset: start)
             }
         )
         for (pi, path) in paths.enumerated() {
-            let toneBonus = toneScore(tones: path.tones, syllableLengths: path.syllableLengths)
-            // Proportional (not flat) penalty: libchewing single-char weights can be ~10x a real
-            // phrase's weight, so a flat penalty is swamped and a chop of two common chars
-            // (e.g. 但+試) out-ranks the real phrase (但是). Scale the penalty to the path's own
-            // weight so it stays meaningful regardless of the corpus's weight range.
-            // ponytail: 0.75 is a tuned constant, not a language model — revisit if mis-ranks show up.
-            let segCount = Double(max(0, path.count - 1))
-            let segPenalty = Double(path.weight) * segCount * 0.75
             let pathBoost = userLexicon.boost(for: path.text, previous: prev)
             let pathItem = T9SortFilter.Item(
                 candidate: Candidate(
                     id: "seg-\(pi)-\(path.text)",
                     text: path.text,
                     reading: path.reading,
-                    score: Double(path.weight) + toneBonus + path.transitionBonus + pathBoost - segPenalty,
+                    score: path.totalScore + pathBoost,
                     source: .exact,
                     coverage: digits.count
                 ),
@@ -485,7 +602,9 @@ final class InputEngine: ObservableObject {
                         id: "seg1-\(pi)-\(first.word)",
                         text: first.word,
                         reading: first.reading,
-                        score: Double(first.weight) + toneScore(tones: first.tones, syllableLengths: first.syllableLengths) + firstBoost,
+                        score: PhraseSegmenter.unigramScore(weight: first.weight)
+                            + toneScore(tones: first.tones, syllableLengths: first.syllableLengths, t9: first.t9)
+                            + firstBoost,
                         source: .exact,
                         coverage: first.t9.count
                     ),
@@ -500,14 +619,14 @@ final class InputEngine: ObservableObject {
         if AppSettings.shared.fuzzyNeighborEnabled {
             for m in FuzzyMatcher.fuzzy(digits: digits, lexicon: lexicon, maxDistance: 1, limit: 12)
             where !violatesExactTokens(m.entry.reading) {
-                let toneBonus = toneScore(tones: m.entry.tones, syllableLengths: m.entry.syllableLengths) * 0.5
+                let toneBonus = toneScore(tones: m.entry.tones, syllableLengths: m.entry.syllableLengths, t9: m.entry.t9) * 0.5
                 let userBoost = userLexicon.boost(for: m.entry.word, previous: prev)
                 items.append(T9SortFilter.Item(
                     candidate: Candidate(
                         id: "fz-\(m.entry.word)-\(m.entry.reading)",
                         text: m.entry.word,
                         reading: m.entry.reading,
-                        score: Double(m.entry.weight) * 0.45 + toneBonus + userBoost - Double(m.distance) * 300,
+                        score: PhraseSegmenter.unigramScore(weight: m.entry.weight) + toneBonus + userBoost - Double(m.distance) * 3_500,
                         source: m.kind,
                         coverage: m.entry.t9.count
                     ),
@@ -520,7 +639,13 @@ final class InputEngine: ObservableObject {
         }
 
         items.sort { $0.candidate.score > $1.candidate.score }
-        let sorted = T9SortFilter.sort(items: items, inputDigitsAndTones: inputStream, digitsCount: digits.count)
+        let firstToneBoundary = toneMarks.first(where: { $0.digits > 0 && $0.digits < digits.count })?.digits
+        let sorted = T9SortFilter.sort(
+            items: items,
+            inputDigitsAndTones: inputStream,
+            digitsCount: digits.count,
+            firstToneBoundary: firstToneBoundary
+        )
         candidates = Array(sorted.prefix(candidateLimit))
     }
 
@@ -558,34 +683,65 @@ final class InputEngine: ObservableObject {
     ///
     /// `offset`: score one segment of a phrase that starts at this digit; tone presses outside
     /// the segment are ignored instead of penalized.
-    private func toneScore(tones entryTones: String, syllableLengths: String, offset: Int? = nil) -> Double {
+    private func toneScore(tones entryTones: String, syllableLengths: String, t9: String, offset: Int? = nil) -> Double {
         guard !toneMarks.isEmpty else { return 0 }
         let lengths = syllableLengths.utf8  // one ASCII digit per syllable
         guard entryTones.count == lengths.count else { return 0 }
-        // Runs for every hit on every keystroke once a tone is typed: no arrays or dictionaries.
+        // Runs for every hit on every keystroke once a tone is typed: minimal allocations.
         let start = offset ?? 0
         var end = start
         for len in lengths { end += Int(len) - 48 }  // ASCII '0'
+        let t9Bytes = Array(t9.utf8)
 
         var bonus: Double = 0
         for mark in toneMarks {
+            guard mark.digits > 0 else { continue }
             if offset != nil, mark.digits <= start || mark.digits > end { continue }
-            // Tone of the syllable that ends exactly where the tone key was pressed.
+            // Tone and T9 slice of the syllable that ends exactly where the tone key was pressed.
             var boundary = start
+            var relStart = 0
             var matched: Character?
+            var matchedRelEnd = 0
             for (len, tone) in zip(lengths, entryTones) {
-                boundary += Int(len) - 48
+                let sylLen = Int(len) - 48
+                boundary += sylLen
+                let relEnd = relStart + sylLen
                 if boundary >= mark.digits {
-                    if boundary == mark.digits { matched = tone }
+                    if boundary == mark.digits {
+                        matched = tone
+                        matchedRelEnd = relEnd
+                    }
                     break
                 }
+                relStart = relEnd
             }
             guard let entryTone = matched else {
-                bonus -= 500 // this candidate doesn't have a syllable break where the tone was pressed
+                bonus -= 3_000 // this candidate doesn't have a syllable break where the tone was pressed
                 continue
             }
-            guard entryTone != "-" else { continue } // neutral/unknown tone: no anchor either way
-            bonus += (mark.tone == entryTone) ? 12_000 : -18_000
+            guard entryTone != "-" else { continue } // unknown tone: no anchor either way
+            if mark.tone == entryTone {
+                bonus += 4_000
+            } else {
+                // Zero-allocation check for "19" (不) and "6" (一) without slicing String.
+                let sliceLen = matchedRelEnd - relStart
+                let isBu = sliceLen == 2 && relStart + 1 < t9Bytes.count
+                    && t9Bytes[relStart] == 49 && t9Bytes[relStart + 1] == 57 // '1', '9'
+                let isYi = sliceLen == 1 && relStart < t9Bytes.count && t9Bytes[relStart] == 54 // '6'
+                let isSoft: Bool
+                if (mark.tone == "˙" && entryTone == "q") || (mark.tone == "q" && entryTone == "˙") {
+                    isSoft = true
+                } else if isBu, (mark.tone == "y" && entryTone == "w") || (mark.tone == "w" && entryTone == "y") {
+                    isSoft = true
+                } else if isYi,
+                          (mark.tone == "q" || mark.tone == "w" || mark.tone == "y"),
+                          (entryTone == "q" || entryTone == "w" || entryTone == "y") {
+                    isSoft = true
+                } else {
+                    isSoft = false
+                }
+                bonus += isSoft ? 1_500 : -9_000
+            }
         }
         return bonus
     }

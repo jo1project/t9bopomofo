@@ -36,7 +36,12 @@ enum T9SortFilter {
     ///     stopped being "full" the moment any tone key was pressed (coverage no longer >= the
     ///     now-longer combined length), while FuzzyMatcher's one-digit-longer "missing key" guesses
     ///     coincidentally became "full" instead and jumped to the front.
-    static func sort(items: [Item], inputDigitsAndTones: String, digitsCount: Int) -> [Candidate] {
+    static func sort(
+        items: [Item],
+        inputDigitsAndTones: String,
+        digitsCount: Int,
+        firstToneBoundary: Int? = nil
+    ) -> [Candidate] {
         guard !items.isEmpty else { return [] }
         let input = Array(inputDigitsAndTones)
 
@@ -79,15 +84,21 @@ enum T9SortFilter {
             }
         }
 
-        // First-syllable promote: first tone key marks end of syllable 1.
+        // First-syllable promote: prefer explicit tone boundary from InputEngine when available,
+        // falling back to scanning `input` for legacy callers that interleave tones inline.
         var promoted: Item?
-        if let toneIdx = input.firstIndex(where: { toneKeys.contains($0) }) {
-            let cov = input.distance(from: input.startIndex, to: toneIdx)
-            // coverage in digits-before-tone; our composing may interleave — use digit-only cov buckets.
-            if var b = buckets[cov], !b.isEmpty {
-                promoted = b.removeFirst()
-                buckets[cov] = b
+        let promoteCov: Int? = {
+            if let firstToneBoundary, firstToneBoundary > 0, firstToneBoundary < digitsCount {
+                return firstToneBoundary
             }
+            if let toneIdx = input.firstIndex(where: { toneKeys.contains($0) }) {
+                return input.distance(from: input.startIndex, to: toneIdx)
+            }
+            return nil
+        }()
+        if let cov = promoteCov, var b = buckets[cov], !b.isEmpty {
+            promoted = b.removeFirst()
+            buckets[cov] = b
         }
 
         var ordered: [Candidate] = []

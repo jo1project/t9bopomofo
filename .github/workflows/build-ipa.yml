@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   build-ipa:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,6 +41,12 @@ jobs:
           sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          if [[ -d "${SDK_PATH}/System/Library/Frameworks/FoundationModels.framework" ]]; then
+            echo "✓ FoundationModels.framework available in iOS SDK"
+          else
+            echo "::warning::FoundationModels.framework not found in ${SDK_PATH}"
+          fi
 
       - name: Install XcodeGen
         run: brew install xcodegen
