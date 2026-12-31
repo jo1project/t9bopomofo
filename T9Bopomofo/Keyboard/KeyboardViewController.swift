@@ -13,6 +13,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private let candidateBar = CandidateBarView()
     private let keyboardContainer = UIView()
+    private let catOverlay = ShaolinCatOverlayView()
     private var heightConstraint: NSLayoutConstraint?
     private var candidateBarHeight: NSLayoutConstraint?
     private var candidatePanel: CandidatePanelView?
@@ -34,8 +35,10 @@ final class KeyboardViewController: UIInputViewController {
 
         candidateBar.translatesAutoresizingMaskIntoConstraints = false
         keyboardContainer.translatesAutoresizingMaskIntoConstraints = false
+        catOverlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(candidateBar)
         view.addSubview(keyboardContainer)
+        view.addSubview(catOverlay)
 
         let barH = candidateBar.heightAnchor.constraint(equalToConstant: 40)
         candidateBarHeight = barH
@@ -50,6 +53,11 @@ final class KeyboardViewController: UIInputViewController {
             keyboardContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 3),
             keyboardContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -3),
             keyboardContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -2),
+
+            catOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            catOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            catOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            catOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
 
         let hc = view.heightAnchor.constraint(equalToConstant: collapsedHeight)
@@ -145,6 +153,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        catOverlay.dismissAll(animated: false)
         engine.flushUserLexicon()
     }
 
@@ -271,8 +280,10 @@ final class KeyboardViewController: UIInputViewController {
             panel = p
         }
 
+        catOverlay.dismissAll(animated: false)
         panel.isHidden = false
         keyboardContainer.isHidden = true
+        view.bringSubviewToFront(catOverlay)
         heightConstraint?.constant = expandedHeight
         // setCandidateLimit triggers engine.onCandidatesChanged -> reloadCandidates(),
         // which updates both candidateBar (top 12) and candidatePanel (up to 240).
@@ -295,6 +306,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func renderKeyboard() {
+        catOverlay.dismissAll(animated: false)
         // Hide all cached keyboards first
         zhuyinKeyboard?.isHidden = true
         englishKeyboard?.isHidden = true
@@ -306,6 +318,7 @@ final class KeyboardViewController: UIInputViewController {
             if zhuyinKeyboard == nil {
                 let grid = ZhuyinKeyboardView()
                 grid.translatesAutoresizingMaskIntoConstraints = false
+                grid.calloutContainer = view
                 keyboardContainer.addSubview(grid)
                 NSLayoutConstraint.activate([
                     grid.topAnchor.constraint(equalTo: keyboardContainer.topAnchor),
@@ -321,6 +334,25 @@ final class KeyboardViewController: UIInputViewController {
                     self?.collapseCandidates()
                     self?.renderKeyboard()
                 }
+                grid.onKeyStrike = { [weak self] keyID, frame, isRepeat in
+                    guard let self else { return }
+                    self.view.bringSubviewToFront(self.catOverlay)
+                    self.catOverlay.triggerStrike(keyID: keyID, keyFrame: frame, isRepeat: isRepeat)
+                }
+                grid.onCalloutVisualBegin = { [weak self] optFrame, calloutFrame in
+                    guard let self else { return }
+                    self.view.bringSubviewToFront(self.catOverlay)
+                    self.catOverlay.beginCallout(optionFrame: optFrame, calloutFrame: calloutFrame)
+                }
+                grid.onCalloutVisualMove = { [weak self] optFrame, calloutFrame in
+                    self?.catOverlay.moveCallout(optionFrame: optFrame, calloutFrame: calloutFrame)
+                }
+                grid.onCalloutVisualCommit = { [weak self] optFrame in
+                    self?.catOverlay.commitCallout(optionFrame: optFrame)
+                }
+                grid.onCalloutVisualCancel = { [weak self] in
+                    self?.catOverlay.cancelCallout()
+                }
                 zhuyinKeyboard = grid
             }
             zhuyinKeyboard?.isHidden = false
@@ -328,6 +360,7 @@ final class KeyboardViewController: UIInputViewController {
             if englishKeyboard == nil {
                 let en = EnglishKeyboardView()
                 en.translatesAutoresizingMaskIntoConstraints = false
+                en.calloutContainer = view
                 keyboardContainer.addSubview(en)
                 pin(en)
                 en.onInsert = { [weak self] s in
@@ -346,6 +379,25 @@ final class KeyboardViewController: UIInputViewController {
                     self?.mode = m
                     self?.renderKeyboard()
                 }
+                en.onKeyStrike = { [weak self] keyID, frame, isRepeat in
+                    guard let self else { return }
+                    self.view.bringSubviewToFront(self.catOverlay)
+                    self.catOverlay.triggerStrike(keyID: keyID, keyFrame: frame, isRepeat: isRepeat)
+                }
+                en.onCalloutVisualBegin = { [weak self] optFrame, calloutFrame in
+                    guard let self else { return }
+                    self.view.bringSubviewToFront(self.catOverlay)
+                    self.catOverlay.beginCallout(optionFrame: optFrame, calloutFrame: calloutFrame)
+                }
+                en.onCalloutVisualMove = { [weak self] optFrame, calloutFrame in
+                    self?.catOverlay.moveCallout(optionFrame: optFrame, calloutFrame: calloutFrame)
+                }
+                en.onCalloutVisualCommit = { [weak self] optFrame in
+                    self?.catOverlay.commitCallout(optionFrame: optFrame)
+                }
+                en.onCalloutVisualCancel = { [weak self] in
+                    self?.catOverlay.cancelCallout()
+                }
                 englishKeyboard = en
             }
             englishKeyboard?.isHidden = false
@@ -354,6 +406,7 @@ final class KeyboardViewController: UIInputViewController {
             if symbolKeyboard == nil {
                 let sym = SymbolKeyboardView()
                 sym.translatesAutoresizingMaskIntoConstraints = false
+                sym.calloutContainer = view
                 keyboardContainer.addSubview(sym)
                 pin(sym)
                 sym.onInsert = { [weak self] s in
@@ -366,6 +419,11 @@ final class KeyboardViewController: UIInputViewController {
                 sym.onMode = { [weak self] m in
                     self?.mode = m
                     self?.renderKeyboard()
+                }
+                sym.onKeyStrike = { [weak self] keyID, frame, isRepeat in
+                    guard let self else { return }
+                    self.view.bringSubviewToFront(self.catOverlay)
+                    self.catOverlay.triggerStrike(keyID: keyID, keyFrame: frame, isRepeat: isRepeat)
                 }
                 symbolKeyboard = sym
             }

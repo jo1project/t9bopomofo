@@ -4,6 +4,12 @@ final class EnglishKeyboardView: UIView {
     var onInsert: ((String) -> Void)?
     var onBackspace: (() -> Void)?
     var onMode: ((KeyboardMode) -> Void)?
+    weak var calloutContainer: UIView?
+    var onKeyStrike: ((String, CGRect, Bool) -> Void)?
+    var onCalloutVisualBegin: ((CGRect, CGRect) -> Void)?
+    var onCalloutVisualMove: ((CGRect, CGRect) -> Void)?
+    var onCalloutVisualCommit: ((CGRect) -> Void)?
+    var onCalloutVisualCancel: (() -> Void)?
 
     private enum ShiftState {
         case off
@@ -80,6 +86,7 @@ final class EnglishKeyboardView: UIView {
         atButton = makeKey("@", style: .zhuyin) { [weak self] in self?.onInsert?("@") }
         spaceButton = makeKey("space", style: .zhuyin) { [weak self] in self?.onInsert?(" ") }
         periodButton = makeKey(".", style: .zhuyin, addTap: false)
+        periodButton.cornerHint = ","
         periodButton.addTarget(self, action: #selector(periodTapped), for: .touchUpInside)
         let lp = UILongPressGestureRecognizer(target: self, action: #selector(periodLongPressed(_:)))
         lp.minimumPressDuration = 0.35
@@ -211,17 +218,16 @@ final class EnglishKeyboardView: UIView {
             returnButton.setTitle(nil, for: .normal)
             returnButton.setImage(PixelIcons.returnArrow, for: .normal)
         } else {
-            backspaceButton.setImage(nil, for: .normal)
-            backspaceButton.setTitle("⌫", for: .normal)
-            backspaceButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+            let symCfg = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+            backspaceButton.setTitle(nil, for: .normal)
+            backspaceButton.setImage(UIImage(systemName: "delete.left", withConfiguration: symCfg), for: .normal)
 
-            emojiButton.setImage(nil, for: .normal)
-            emojiButton.setTitle("🙂", for: .normal)
-            emojiButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+            emojiButton.setTitle(nil, for: .normal)
+            emojiButton.setImage(UIImage(systemName: "face.smiling", withConfiguration: symCfg), for: .normal)
 
             returnButton.setImage(nil, for: .normal)
             returnButton.setTitle("return", for: .normal)
-            returnButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+            returnButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
         }
         backspaceButton.applyTheme(theme, traits: traitCollection)
         emojiButton.applyTheme(theme, traits: traitCollection)
@@ -312,6 +318,7 @@ final class EnglishKeyboardView: UIView {
         guard !calloutActive else { return }
         KeyboardHaptics.keyTap()
         KeyboardSounds.keyTap()
+        emitStrike(keyID: "en-.", from: periodButton, isRepeat: false)
         onInsert?(".")
     }
 
@@ -329,10 +336,15 @@ final class EnglishKeyboardView: UIView {
             activeCallout?.select(trackingWindowX: windowPoint.x)
         case .ended:
             if calloutActive {
-                if case .symbol(let s) = activeCallout?.selectedAction {
+                if let callout = activeCallout, case .symbol(let s) = callout.selectedAction {
+                    let host = calloutContainer ?? window ?? self
+                    let optFrame = callout.selectedOptionFrame(in: host)
                     KeyboardHaptics.commit()
                     KeyboardSounds.commit()
+                    onCalloutVisualCommit?(optFrame)
                     onInsert?(s)
+                } else {
+                    onCalloutVisualCancel?()
                 }
                 dismissCallout()
                 suppressNextPeriodTap = true
@@ -341,6 +353,7 @@ final class EnglishKeyboardView: UIView {
             periodButton.forcePressedAppearance = false
         case .cancelled, .failed:
             if calloutActive {
+                onCalloutVisualCancel?()
                 dismissCallout()
                 suppressNextPeriodTap = true
             }
@@ -351,15 +364,26 @@ final class EnglishKeyboardView: UIView {
         }
     }
 
+    private func emitStrike(keyID: String, from button: UIView, isRepeat: Bool) {
+        let host = calloutContainer ?? window ?? self
+        onKeyStrike?(keyID, button.convert(button.bounds, to: host), isRepeat)
+    }
+
     private func showPunctuationCallout() {
         dismissCallout()
         let items = Self.punctuationCallouts
         guard !items.isEmpty else { return }
-        let host = window ?? self
+        let host = calloutContainer ?? window ?? self
         let callout = KeyCalloutView()
         let initial = items.count - 1 // `,` rightmost
         callout.configure(items: items, selected: initial)
         callout.setInitialIndex(initial)
+        callout.onSelectionChanged = { [weak self, weak callout, weak host] _ in
+            guard let self, let callout, let host else { return }
+            let optFrame = callout.selectedOptionFrame(in: host)
+            let calloutFrame = callout.convert(callout.bounds, to: host)
+            self.onCalloutVisualMove?(optFrame, calloutFrame)
+        }
         let itemW: CGFloat = 31
         let w = min(max(CGFloat(items.count) * itemW + 8, 56), host.bounds.width - 12)
         let h: CGFloat = 54
@@ -369,7 +393,11 @@ final class EnglishKeyboardView: UIView {
         let y = max(6, btnFrame.minY - h - 8)
         callout.frame = CGRect(x: x, y: y, width: w, height: h)
         host.addSubview(callout)
+        callout.layoutIfNeeded()
         activeCallout = callout
+        let optFrame = callout.selectedOptionFrame(in: host)
+        let calloutFrame = callout.convert(callout.bounds, to: host)
+        onCalloutVisualBegin?(optFrame, calloutFrame)
     }
 
     private func dismissCallout() {
@@ -390,6 +418,11 @@ final class EnglishKeyboardView: UIView {
         b.titleLabel?.minimumScaleFactor = 0.65
         if addTap, let action {
             let isMod = (style == .mode || style == .function)
+            b.addAction(UIAction { [weak self, weak b] _ in
+                if let self, let b {
+                    self.emitStrike(keyID: "en-\(title)", from: b, isRepeat: false)
+                }
+            }, for: .touchDown)
             b.addAction(UIAction { _ in
                 KeyboardHaptics.keyTap()
                 if isMod {
@@ -404,18 +437,24 @@ final class EnglishKeyboardView: UIView {
     }
 
     private func enableRepeatDelete(on button: ThemedKeyButton, _ handler: @escaping () -> Void) {
-        button.addAction(UIAction { [weak self] _ in
+        button.addAction(UIAction { [weak self, weak button] _ in
             guard let self else { return }
             KeyboardHaptics.delete()
             KeyboardSounds.delete()
+            if let button {
+                self.emitStrike(keyID: "en-bs", from: button, isRepeat: false)
+            }
             handler()
             self.repeatTimer?.invalidate()
-            let delay = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+            let delay = Timer(timeInterval: 0.4, repeats: false) { [weak self, weak button] _ in
                 guard let self else { return }
                 self.repeatTimer?.invalidate()
-                let fast = Timer(timeInterval: 0.07, repeats: true) { _ in
+                let fast = Timer(timeInterval: 0.07, repeats: true) { [weak self, weak button] _ in
                     KeyboardHaptics.delete()
                     KeyboardSounds.delete()
+                    if let self, let button {
+                        self.emitStrike(keyID: "en-bs", from: button, isRepeat: true)
+                    }
                     handler()
                 }
                 RunLoop.main.add(fast, forMode: .common)
@@ -438,6 +477,8 @@ final class SymbolKeyboardView: UIView {
     var onInsert: ((String) -> Void)?
     var onBackspace: (() -> Void)?
     var onMode: ((KeyboardMode) -> Void)?
+    weak var calloutContainer: UIView?
+    var onKeyStrike: ((String, CGRect, Bool) -> Void)?
 
     private enum Page {
         case digits
@@ -494,13 +535,12 @@ final class SymbolKeyboardView: UIView {
 
         for b in allButtons {
             if deleteButtons.contains(where: { $0 === b }) {
+                b.setTitle(nil, for: .normal)
                 if isY2K {
-                    b.setTitle(nil, for: .normal)
                     b.setImage(PixelIcons.backspace, for: .normal)
                 } else {
-                    b.setImage(nil, for: .normal)
-                    b.setTitle("⌫", for: .normal)
-                    b.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
+                    let cfg = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+                    b.setImage(UIImage(systemName: "delete.left", withConfiguration: cfg), for: .normal)
                 }
             } else {
                 let isMode = (b.fillStyle == .mode)
@@ -581,16 +621,24 @@ final class SymbolKeyboardView: UIView {
             var timer: Timer?
         }
         let box = TimerBox()
-        b.addAction(UIAction { [weak self] _ in
+        b.addAction(UIAction { [weak self, weak b] _ in
             KeyboardHaptics.delete()
             KeyboardSounds.delete()
+            if let self, let b {
+                let host = self.calloutContainer ?? self.window ?? self
+                self.onKeyStrike?("sym-bs", b.convert(b.bounds, to: host), false)
+            }
             self?.onBackspace?()
             box.timer?.invalidate()
-            let delay = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
+            let delay = Timer(timeInterval: 0.4, repeats: false) { [weak self, weak b] _ in
                 box.timer?.invalidate()
-                let fast = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in
+                let fast = Timer(timeInterval: 0.07, repeats: true) { [weak self, weak b] _ in
                     KeyboardHaptics.delete()
                     KeyboardSounds.delete()
+                    if let self, let b {
+                        let host = self.calloutContainer ?? self.window ?? self
+                        self.onKeyStrike?("sym-bs", b.convert(b.bounds, to: host), true)
+                    }
                     self?.onBackspace?()
                 }
                 RunLoop.main.add(fast, forMode: .common)
@@ -637,12 +685,16 @@ final class SymbolKeyboardView: UIView {
         b.titleLabel?.adjustsFontSizeToFitWidth = true
         b.titleLabel?.minimumScaleFactor = 0.65
         let isMod = (style == .mode || style == .function)
-        b.addAction(UIAction { _ in
+        b.addAction(UIAction { [weak self, weak b] _ in
             KeyboardHaptics.keyTap()
             if isMod {
                 KeyboardSounds.modifier()
             } else {
                 KeyboardSounds.keyTap()
+            }
+            if let self, let b {
+                let host = self.calloutContainer ?? self.window ?? self
+                self.onKeyStrike?("sym-\(title)", b.convert(b.bounds, to: host), false)
             }
             action()
         }, for: .touchUpInside)

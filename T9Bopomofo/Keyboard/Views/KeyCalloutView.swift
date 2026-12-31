@@ -54,12 +54,13 @@ final class KeyCalloutView: UIView {
                     : UIColor(white: 0.97, alpha: 1)
             }
             layer.cornerRadius = 10
+            layer.cornerCurve = .continuous
             layer.borderColor = UIColor.separator.cgColor
             layer.borderWidth = 0.5
             layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.28
-            layer.shadowOffset = CGSize(width: 0, height: 2)
-            layer.shadowRadius = 6
+            layer.shadowOpacity = 0.22
+            layer.shadowOffset = CGSize(width: 0, height: 3)
+            layer.shadowRadius = 8
         }
         for (i, item) in items.enumerated() where i < labels.count {
             let size: CGFloat = isY2K ? (item.label.count <= 2 ? 22 : 17) : (item.label.count <= 2 ? 26 : 20)
@@ -154,5 +155,14 @@ final class KeyCalloutView: UIView {
     var selectedAction: ZhuyinPhoneLayout.KeyAction? {
         guard items.indices.contains(selectedIndex) else { return nil }
         return items[selectedIndex].action
+    }
+
+    /// Frame of the currently highlighted option label in `targetView` coordinates.
+    func selectedOptionFrame(in targetView: UIView) -> CGRect {
+        layoutIfNeeded()
+        guard labels.indices.contains(selectedIndex) else {
+            return convert(bounds, to: targetView)
+        }
+        return labels[selectedIndex].convert(labels[selectedIndex].bounds, to: targetView)
     }
 }

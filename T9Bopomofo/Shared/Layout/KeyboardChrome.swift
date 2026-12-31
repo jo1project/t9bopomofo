@@ -60,8 +60,8 @@ enum KeyboardSounds {
 }
 
 enum KeyboardChrome {
-    /// Brand accent (orange) — used sparingly for action keys / highlights in the classic theme.
-    static let accent = UIColor.systemOrange
+    /// Brand accent (satin terracotta-orange) — calibrated for classic light/dark harmony.
+    static let accent = UIColor(rgb: 0xE06D22)
     /// Hot-pink accent used in the Y2K purple & pink pixel theme.
     static let y2kAccent = UIColor(rgb: 0xF24DA6)
     /// Exact PostScript name of the bundled subsetted Cubic 11 keycap font.
@@ -132,8 +132,8 @@ enum KeyboardChrome {
             return UIColor(patternImage: PixelIcons.ditherPattern)
         }
         return traits.userInterfaceStyle == .dark
-            ? UIColor(white: 0.18, alpha: 1)
-            : UIColor(white: 0.78, alpha: 1)
+            ? UIColor(rgb: 0x1E1F22)
+            : UIColor(rgb: 0xD1D5DB)
     }
 
     static func separatorColor(for traits: UITraitCollection, theme: KeyboardTheme = currentTheme) -> UIColor {
@@ -141,8 +141,8 @@ enum KeyboardChrome {
             return UIColor(rgb: 0x9D78C9)
         }
         return traits.userInterfaceStyle == .dark
-            ? UIColor(white: 0.4, alpha: 1)
-            : UIColor(white: 0.45, alpha: 1)
+            ? UIColor.white.withAlphaComponent(0.10)
+            : UIColor.black.withAlphaComponent(0.09)
     }
 
     struct Y2KBevelPalette {
@@ -202,13 +202,47 @@ enum KeyboardChrome {
         let dark = traits.userInterfaceStyle == .dark
         switch style {
         case .zhuyin:
-            return dark ? UIColor(white: 0.32, alpha: 1) : .white
+            return dark ? UIColor(rgb: 0x4A4C52) : UIColor(rgb: 0xFFFFFF)
         case .tone:
-            return dark ? accent.withAlphaComponent(0.28) : accent.withAlphaComponent(0.16)
+            return dark ? UIColor(rgb: 0x373432) : UIColor(rgb: 0xE6E8EE)
         case .function, .mode:
-            return dark ? UIColor(white: 0.10, alpha: 1) : UIColor(white: 0.60, alpha: 1)
+            return dark ? UIColor(rgb: 0x303238) : UIColor(rgb: 0xB4BBC6)
         case .action:
             return accent
+        }
+    }
+
+    static func keyPressedFill(for traits: UITraitCollection, style: KeyFillStyle, theme: KeyboardTheme = currentTheme) -> UIColor {
+        if theme == .y2kPixel {
+            return y2kPalette(for: style).pressed
+        }
+        let dark = traits.userInterfaceStyle == .dark
+        switch style {
+        case .zhuyin:
+            return dark ? UIColor(rgb: 0x60636B) : UIColor(rgb: 0xDCE0E7)
+        case .tone:
+            return dark ? UIColor(rgb: 0x494542) : UIColor(rgb: 0xD4D8E2)
+        case .function, .mode:
+            return dark ? UIColor(rgb: 0x454850) : UIColor(rgb: 0x9EA6B3)
+        case .action:
+            return dark ? UIColor(rgb: 0xBD5614) : UIColor(rgb: 0xC45A16)
+        }
+    }
+
+    static func keyLedgeColor(for traits: UITraitCollection, style: KeyFillStyle, theme: KeyboardTheme = currentTheme) -> UIColor {
+        if theme == .y2kPixel {
+            return y2kPalette(for: style).border.withAlphaComponent(0.45)
+        }
+        let dark = traits.userInterfaceStyle == .dark
+        switch style {
+        case .zhuyin:
+            return dark ? UIColor(rgb: 0x101114) : UIColor(rgb: 0x8B929E)
+        case .tone:
+            return dark ? UIColor(rgb: 0x121316) : UIColor(rgb: 0x9AA2AE)
+        case .function, .mode:
+            return dark ? UIColor(rgb: 0x121316) : UIColor(rgb: 0x7E8694)
+        case .action:
+            return dark ? UIColor(rgb: 0x8A3808) : UIColor(rgb: 0xA84B10)
         }
     }
 
@@ -219,21 +253,22 @@ enum KeyboardChrome {
         let dark = traits.userInterfaceStyle == .dark
         switch style {
         case .tone:
-            return dark ? accent : UIColor(red: 0.62, green: 0.28, blue: 0.0, alpha: 1)
+            return dark ? UIColor(rgb: 0xF5A352) : UIColor(rgb: 0xB45309)
         case .action:
             return .white
-        case .zhuyin, .function, .mode:
-            return dark ? .white : .black
+        case .function, .mode:
+            return dark ? UIColor(rgb: 0xE2E8F0) : UIColor(rgb: 0x1E293B)
+        case .zhuyin:
+            return dark ? UIColor(rgb: 0xF8FAFC) : UIColor(rgb: 0x111827)
         }
     }
 
-    /// Subtle "pressable" shadow — apply to every key layer (zhuyin/English/symbol) so
-    /// they read as raised keys instead of flat color rectangles.
+    /// Subtle tactile 1pt ledge shadow — used on candidate pills in classic theme.
     static func applyKeyShadow(_ layer: CALayer) {
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.16
-        layer.shadowOffset = CGSize(width: 0, height: 1.5)
-        layer.shadowRadius = 1.5
+        layer.shadowOpacity = 0.14
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 0.5
         layer.masksToBounds = false
     }
 
@@ -278,6 +313,20 @@ class ThemedKeyButton: UIButton {
         }
     }
 
+    /// Subtle bottom-right corner hint (e.g. `"EN"` on Space, `"，"` on `。`, `"☺"` on `123`).
+    var cornerHint: String? {
+        didSet {
+            secondaryLabel.text = cornerHint
+            secondaryLabel.isHidden = (cornerHint?.isEmpty ?? true)
+            setNeedsLayout()
+        }
+    }
+
+    private let classicLedgeView = UIView()
+    private let classicCapView = UIView()
+    private let classicTopRim = UIView()
+    private let secondaryLabel = UILabel()
+
     private let bevelContainer = UIView()
     private let topHighlight = UIView()
     private let leftHighlight = UIView()
@@ -299,6 +348,21 @@ class ThemedKeyButton: UIButton {
     required init?(coder: NSCoder) { fatalError() }
 
     private func setupBevel() {
+        classicLedgeView.isUserInteractionEnabled = false
+        classicLedgeView.layer.cornerRadius = 6.5
+        classicLedgeView.layer.cornerCurve = .continuous
+        insertSubview(classicLedgeView, at: 0)
+
+        classicCapView.isUserInteractionEnabled = false
+        classicCapView.layer.cornerRadius = 6.5
+        classicCapView.layer.cornerCurve = .continuous
+        classicCapView.clipsToBounds = true
+        insertSubview(classicCapView, aboveSubview: classicLedgeView)
+
+        classicTopRim.isUserInteractionEnabled = false
+        classicTopRim.backgroundColor = UIColor.white.withAlphaComponent(0.08)
+        classicCapView.addSubview(classicTopRim)
+
         bevelContainer.isUserInteractionEnabled = false
         bevelContainer.clipsToBounds = true
         bevelContainer.layer.cornerRadius = 4
@@ -323,6 +387,12 @@ class ThemedKeyButton: UIButton {
         bottomDrop.isUserInteractionEnabled = false
         bottomDrop.layer.cornerRadius = 4
         insertSubview(bottomDrop, at: 0)
+
+        secondaryLabel.isUserInteractionEnabled = false
+        secondaryLabel.textAlignment = .right
+        secondaryLabel.font = .systemFont(ofSize: 9.5, weight: .semibold)
+        secondaryLabel.isHidden = true
+        addSubview(secondaryLabel)
     }
 
     override var isHighlighted: Bool {
@@ -357,6 +427,9 @@ class ThemedKeyButton: UIButton {
 
             bevelContainer.isHidden = false
             bottomDrop.isHidden = false
+            classicLedgeView.isHidden = true
+            classicCapView.isHidden = true
+            classicTopRim.isHidden = true
             bevelContainer.backgroundColor = baseFill
             bevelContainer.layer.borderWidth = 1.5
             bevelContainer.layer.borderColor = border.cgColor
@@ -375,22 +448,38 @@ class ThemedKeyButton: UIButton {
             setTitleColor(titleColor, for: .highlighted)
             tintColor = titleColor
             imageView?.tintColor = titleColor
+            secondaryLabel.textColor = titleColor.withAlphaComponent(0.58)
+            secondaryLabel.font = KeyboardChrome.pixelFont(ofSize: 8.5)
         } else {
             bevelContainer.isHidden = true
             bottomDrop.isHidden = true
             sparkleView.isHidden = true
+            classicLedgeView.isHidden = false
+            classicCapView.isHidden = false
+            let isDark = t.userInterfaceStyle == .dark
+            classicTopRim.isHidden = !isDark || pressed || customFillOverride != nil
 
-            let fill = customFillOverride ?? KeyboardChrome.keyFill(for: t, style: fillStyle, theme: .classic)
+            let baseFill = customFillOverride ?? (pressed
+                ? KeyboardChrome.keyPressedFill(for: t, style: fillStyle, theme: .classic)
+                : KeyboardChrome.keyFill(for: t, style: fillStyle, theme: .classic))
+            let ledgeColor = customFillOverride != nil
+                ? KeyboardChrome.keyLedgeColor(for: t, style: .action, theme: .classic)
+                : KeyboardChrome.keyLedgeColor(for: t, style: fillStyle, theme: .classic)
             let titleColor = customTitleOverride ?? KeyboardChrome.keyTitle(for: t, style: fillStyle, theme: .classic)
-            backgroundColor = pressed ? fill.withAlphaComponent(0.85) : fill
-            layer.cornerRadius = 7
+
+            backgroundColor = .clear
             layer.borderWidth = 0
-            KeyboardChrome.applyKeyShadow(layer)
+            KeyboardChrome.clearKeyShadow(layer)
+
+            classicLedgeView.backgroundColor = ledgeColor
+            classicCapView.backgroundColor = baseFill
 
             setTitleColor(titleColor, for: .normal)
             setTitleColor(titleColor, for: .highlighted)
             tintColor = titleColor
             imageView?.tintColor = titleColor
+            secondaryLabel.textColor = titleColor.withAlphaComponent(0.52)
+            secondaryLabel.font = .systemFont(ofSize: 9.5, weight: .semibold)
         }
     }
 
@@ -434,6 +523,33 @@ class ThemedKeyButton: UIButton {
             if let img = imageView {
                 img.center = CGPoint(x: img.center.x, y: capH * 0.5 + (pressed ? 1.0 : -0.5))
             }
+        } else {
+            let ledgeH: CGFloat = 1.2
+            let capH = max(0, bounds.height - ledgeH)
+            let yOffset: CGFloat = pressed ? 0.7 : 0
+            classicLedgeView.frame = CGRect(x: 0, y: ledgeH, width: bounds.width, height: capH)
+            classicCapView.frame = CGRect(x: 0, y: yOffset, width: bounds.width, height: max(0, capH - (pressed ? 0.2 : 0)))
+            classicTopRim.frame = CGRect(x: 6, y: 0.4, width: max(0, bounds.width - 12), height: 0.7)
+            sendSubviewToBack(classicCapView)
+            sendSubviewToBack(classicLedgeView)
+
+            if let label = titleLabel {
+                label.center = CGPoint(x: label.center.x, y: capH * 0.5 + yOffset - (secondaryLabel.isHidden ? 0 : 1.0))
+            }
+            if let img = imageView {
+                img.center = CGPoint(x: img.center.x, y: capH * 0.5 + yOffset)
+            }
+        }
+
+        if !secondaryLabel.isHidden {
+            let h: CGFloat = 12
+            secondaryLabel.frame = CGRect(
+                x: 4,
+                y: max(0, bounds.height - h - (pressed ? 2.5 : 3.5)),
+                width: max(0, bounds.width - 9),
+                height: h
+            )
+            bringSubviewToFront(secondaryLabel)
         }
     }
 }

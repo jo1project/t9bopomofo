@@ -3,6 +3,12 @@ import UIKit
 final class ZhuyinKeyboardView: UIView {
     var onAction: ((ZhuyinPhoneLayout.KeyAction) -> Void)?
     var onMode: (() -> Void)?
+    weak var calloutContainer: UIView?
+    var onKeyStrike: ((String, CGRect, Bool) -> Void)?
+    var onCalloutVisualBegin: ((CGRect, CGRect) -> Void)?
+    var onCalloutVisualMove: ((CGRect, CGRect) -> Void)?
+    var onCalloutVisualCommit: ((CGRect) -> Void)?
+    var onCalloutVisualCancel: (() -> Void)?
 
     private let interKey: CGFloat = KeyboardChrome.keySpacing
     private let interRow: CGFloat = KeyboardChrome.rowSpacing
@@ -59,10 +65,32 @@ final class ZhuyinKeyboardView: UIView {
                 let isFunc = Self.isFunctionKey(key.action)
                 let isTone = Self.isToneKey(key.action)
                 let style: KeyButton.Style = isAction ? .action : (isFunc ? .function : (isTone ? .tone : .zhuyin))
-                let btn = KeyButton(label: key.label, action: key.action, style: style)
-                btn.onTap = { [weak self] action in
-                    self?.dismissCallout()
+                let initialLabel: String = {
+                    if case .space = key.action { return "空格" }
+                    return key.label
+                }()
+                let btn = KeyButton(label: initialLabel, action: key.action, style: style)
+                if case .space = key.action {
+                    btn.cornerHint = "EN"
+                } else if case .symbol("。") = key.action {
+                    btn.cornerHint = "，"
+                } else if case .numberPad = key.action {
+                    btn.cornerHint = "☺"
+                }
+                let keyID = key.id
+                let hasCallouts = !key.callouts.isEmpty
+                btn.onTap = { [weak self, weak btn] action in
+                    self?.dismissCallout(cancelled: false)
+                    if hasCallouts, let self, let btn {
+                        self.emitStrike(keyID: keyID, from: btn, isRepeat: false)
+                    }
                     self?.onAction?(action)
+                }
+                if !hasCallouts, key.action != .backspace {
+                    btn.onPressDown = { [weak self, weak btn] in
+                        guard let self, let btn else { return }
+                        self.emitStrike(keyID: keyID, from: btn, isRepeat: false)
+                    }
                 }
                 btn.setCallouts(key.callouts.map { ($0.label, $0.action) })
                 btn.onCalloutBegin = { [weak self, weak btn] items in
@@ -76,11 +104,15 @@ final class ZhuyinKeyboardView: UIView {
                     self?.commitCallout()
                 }
                 btn.onCalloutCancel = { [weak self] in
-                    self?.dismissCallout()
+                    self?.dismissCallout(cancelled: true)
                 }
                 if case .backspace = key.action {
-                    btn.enableRepeatDelete { [weak self] in
-                        self?.onAction?(.backspace)
+                    btn.enableRepeatDelete { [weak self, weak btn] isRepeat in
+                        guard let self else { return }
+                        if let btn {
+                            self.emitStrike(keyID: keyID, from: btn, isRepeat: isRepeat)
+                        }
+                        self.onAction?(.backspace)
                     }
                 }
                 if case .space = key.action {  // ponytail: save space button ref
@@ -135,9 +167,11 @@ final class ZhuyinKeyboardView: UIView {
 
         let gaps: [CGFloat] = [interKey, interKey, interKey, sideGapBeforeFunc]
 
+        let isY2K = KeyboardChrome.currentTheme == .y2kPixel
+        let sepW: CGFloat = isY2K ? 2 : 1
         var sepX = bounds.minX + widths[0] + gaps[0] + widths[1] + gaps[1] + widths[2] + gaps[2] + widths[3]
-        sepX += sideGapBeforeFunc * 0.45
-        separator.frame = CGRect(x: sepX - 1, y: bounds.minY + 2, width: 2, height: bounds.height - 4)
+        sepX += sideGapBeforeFunc * 0.5
+        separator.frame = CGRect(x: sepX - sepW * 0.5, y: bounds.minY + (isY2K ? 2 : 4), width: sepW, height: bounds.height - (isY2K ? 4 : 8))
         bringSubviewToFront(separator)
 
         var idx = 0
@@ -153,12 +187,18 @@ final class ZhuyinKeyboardView: UIView {
         }
     }
 
-    // MARK: - Callout
+    // MARK: - Callout & Strike Visual Helpers
+
+    private func emitStrike(keyID: String, from button: UIView, isRepeat: Bool) {
+        let host = calloutContainer ?? window ?? self
+        let frameInHost = button.convert(button.bounds, to: host)
+        onKeyStrike?(keyID, frameInHost, isRepeat)
+    }
 
     private func showCallout(from button: KeyButton, items: [(label: String, action: ZhuyinPhoneLayout.KeyAction)]) {
-        dismissCallout()
+        dismissCallout(cancelled: false)
         guard !items.isEmpty else { return }
-        let host = window ?? self
+        let host = calloutContainer ?? window ?? self
         calloutHost = host
         let callout = KeyCalloutView()
         // For punctuation (long lists), start at the rightmost item (逗號).
@@ -166,6 +206,12 @@ final class ZhuyinKeyboardView: UIView {
         let initial = items.count > 6 ? items.count - 1 : 0
         callout.configure(items: items, selected: initial)
         callout.setInitialIndex(initial)
+        callout.onSelectionChanged = { [weak self, weak callout, weak host] _ in
+            guard let self, let callout, let host else { return }
+            let optFrame = callout.selectedOptionFrame(in: host)
+            let calloutFrame = callout.convert(callout.bounds, to: host)
+            self.onCalloutVisualMove?(optFrame, calloutFrame)
+        }
         let itemW: CGFloat = 48
         let w = min(max(CGFloat(items.count) * itemW + 8, 56), host.bounds.width - 12)
         let h: CGFloat = 56
@@ -175,7 +221,11 @@ final class ZhuyinKeyboardView: UIView {
         let y = max(6, btnFrame.minY - h - 8)
         callout.frame = CGRect(x: x, y: y, width: w, height: h)
         host.addSubview(callout)
+        callout.layoutIfNeeded()
         activeCallout = callout
+        let optFrame = callout.selectedOptionFrame(in: host)
+        let calloutFrame = callout.convert(callout.bounds, to: host)
+        onCalloutVisualBegin?(optFrame, calloutFrame)
     }
 
     private func updateCalloutSelection(windowPoint: CGPoint) {
@@ -185,15 +235,23 @@ final class ZhuyinKeyboardView: UIView {
     }
 
     private func commitCallout() {
-        if let action = activeCallout?.selectedAction {
+        if let callout = activeCallout, let action = callout.selectedAction {
+            let host = calloutHost ?? calloutContainer ?? window ?? self
+            let optFrame = callout.selectedOptionFrame(in: host)
             KeyboardHaptics.commit()
             KeyboardSounds.commit()
+            onCalloutVisualCommit?(optFrame)
             onAction?(action)
+        } else {
+            onCalloutVisualCancel?()
         }
-        dismissCallout()
+        dismissCallout(cancelled: false)
     }
 
-    private func dismissCallout() {
+    private func dismissCallout(cancelled: Bool) {
+        if cancelled {
+            onCalloutVisualCancel?()
+        }
         activeCallout?.removeFromSuperview()
         activeCallout = nil
         calloutHost = nil
@@ -201,7 +259,8 @@ final class ZhuyinKeyboardView: UIView {
 
     // ponytail: update space key label based on composing state
     func updateSpaceKey(isComposing: Bool) {
-        spaceButton?.updateLabel(isComposing ? "ˉ" : "空格/EN")
+        spaceButton?.cornerHint = isComposing ? nil : "EN"
+        spaceButton?.updateLabel(isComposing ? "ˉ" : "空格")
     }
 }
 
@@ -218,6 +277,7 @@ final class KeyButton: ThemedKeyButton {
     }
 
     var onTap: ((ZhuyinPhoneLayout.KeyAction) -> Void)?
+    var onPressDown: (() -> Void)?
     var onLongPressCallout: [(label: String, action: ZhuyinPhoneLayout.KeyAction)] = []
     var onCalloutBegin: (([(label: String, action: ZhuyinPhoneLayout.KeyAction)]) -> Void)?
     var onCalloutMove: ((CGPoint) -> Void)?
@@ -227,7 +287,7 @@ final class KeyButton: ThemedKeyButton {
     private let keyAction: ZhuyinPhoneLayout.KeyAction
     private var baseLabel: String
     private var repeatTimer: Timer?
-    private var repeatHandler: (() -> Void)?
+    private var repeatHandler: ((Bool) -> Void)?
     private var calloutActive = false
     /// After a callout commit, ignore the following touchUpInside (would re-fire primary key e.g. 。).
     private var suppressNextTap = false
@@ -250,7 +310,13 @@ final class KeyButton: ThemedKeyButton {
         // Zhuyin initials/finals: prefer staying large; tones match peers at 26.
         titleLabel?.minimumScaleFactor = style == .zhuyin ? 0.72 : 0.65
         applyChrome(traits: traitCollection)
+        addTarget(self, action: #selector(pressedDown), for: .touchDown)
         addTarget(self, action: #selector(tapped), for: .touchUpInside)
+    }
+
+    @objc private func pressedDown() {
+        guard repeatHandler == nil else { return }
+        onPressDown?()
     }
 
     func updateLabel(_ newLabel: String) {
@@ -263,9 +329,14 @@ final class KeyButton: ThemedKeyButton {
         let isY2K = theme == .y2kPixel
 
         switch keyAction {
-        case .backspace where isY2K:
+        case .backspace:
             setTitle(nil, for: .normal)
-            setImage(PixelIcons.backspace, for: .normal)
+            if isY2K {
+                setImage(PixelIcons.backspace, for: .normal)
+            } else {
+                let cfg = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+                setImage(UIImage(systemName: "delete.left", withConfiguration: cfg), for: .normal)
+            }
         case .enter where isY2K:
             setTitle(nil, for: .normal)
             setImage(PixelIcons.returnArrow, for: .normal)
@@ -273,25 +344,33 @@ final class KeyButton: ThemedKeyButton {
             setImage(nil, for: .normal)
             setTitle(baseLabel, for: .normal)
             let fontSize: CGFloat
+            let weight: UIFont.Weight
             switch keyStyle {
             case .tone:
                 fontSize = isY2K ? 22 : 26
+                weight = .medium
             case .function:
-                fontSize = isY2K ? (baseLabel.count >= 3 ? 13 : 17) : 16
+                fontSize = isY2K ? (baseLabel.count >= 3 ? 13 : 17) : (baseLabel.count >= 3 ? 14 : 21)
+                weight = .medium
             case .action:
                 fontSize = isY2K ? 13 : 15
+                weight = .semibold
             case .zhuyin:
-                if baseLabel.contains("/") {
-                    fontSize = isY2K ? 12 : 14
+                if baseLabel == "ˉ" {
+                    fontSize = isY2K ? 22 : 26
+                    weight = .medium
                 } else if baseLabel.count >= 4 {
-                    fontSize = isY2K ? 17 : 20
+                    fontSize = isY2K ? 17 : 19
+                    weight = .regular
                 } else if baseLabel.count == 3 {
-                    fontSize = isY2K ? 19 : 22
+                    fontSize = isY2K ? 19 : 21
+                    weight = .regular
                 } else {
-                    fontSize = isY2K ? 22 : 24
+                    fontSize = isY2K ? 22 : 17
+                    weight = .regular
                 }
             }
-            titleLabel?.font = KeyboardChrome.keyFont(ofSize: fontSize, weight: .semibold, theme: theme)
+            titleLabel?.font = KeyboardChrome.keyFont(ofSize: fontSize, weight: weight, theme: theme)
         }
 
         applyTheme(theme, traits: traits)
@@ -299,7 +378,7 @@ final class KeyButton: ThemedKeyButton {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func enableRepeatDelete(_ handler: @escaping () -> Void) {
+    func enableRepeatDelete(_ handler: @escaping (Bool) -> Void) {
         repeatHandler = handler
         addTarget(self, action: #selector(touchDownRepeat), for: .touchDown)
         addTarget(self, action: #selector(touchUpRepeat), for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -371,7 +450,7 @@ final class KeyButton: ThemedKeyButton {
         guard let handler = repeatHandler else { return }
         KeyboardHaptics.delete()
         KeyboardSounds.delete()
-        handler()
+        handler(false)
         repeatTimer?.invalidate()
         let delay = Timer(timeInterval: 0.4, repeats: false) { [weak self] _ in
             guard let self else { return }
@@ -379,7 +458,7 @@ final class KeyButton: ThemedKeyButton {
             let fast = Timer(timeInterval: 0.07, repeats: true) { [weak self] _ in
                 KeyboardHaptics.delete()
                 KeyboardSounds.delete()
-                self?.repeatHandler?()
+                self?.repeatHandler?(true)
             }
             RunLoop.main.add(fast, forMode: .common)
             self.repeatTimer = fast

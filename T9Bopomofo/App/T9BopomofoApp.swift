@@ -77,6 +77,7 @@ struct KeyboardSettingsView: View {
     @State private var hapticsOn = AppSettings.shared.hapticsEnabled
     @State private var soundsOn = AppSettings.shared.soundsEnabled
     @State private var selectedTheme = AppSettings.shared.keyboardTheme
+    @State private var shaolinCatsOn = AppSettings.shared.shaolinCatsEnabled
 
     var body: some View {
         NavigationStack {
@@ -150,6 +151,15 @@ struct KeyboardSettingsView: View {
                     Text("切換後，回到鍵盤時會自動套用至注音、英文、數字與符號鍵盤。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+
+                    Toggle("少林貓敲鍵特效", isOn: $shaolinCatsOn)
+                        .onChange(of: shaolinCatsOn) { _, v in
+                            AppSettings.shared.shaolinCatsEnabled = v
+                            if v { KeyboardHaptics.keyTap() }
+                        }
+                    Text("打字時由 4 色少林袈裟貓以拳腳與折凳敲擊按鍵，連點或長按刪除最多 4 隻四面圍毆；長按選單時貓咪會跟著走。經典與 Y2K 主題皆適用（預設關閉）。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("鍵盤設定")
@@ -159,6 +169,7 @@ struct KeyboardSettingsView: View {
                 hapticsOn = AppSettings.shared.hapticsEnabled
                 soundsOn = AppSettings.shared.soundsEnabled
                 selectedTheme = AppSettings.shared.keyboardTheme
+                shaolinCatsOn = AppSettings.shared.shaolinCatsEnabled
                 KeyboardChrome.ensurePixelFontRegistered()
                 KeyboardHaptics.prepare()
             }
@@ -170,9 +181,11 @@ struct KeyboardSettingsView: View {
 
 private struct ThemePreviewCard: View {
     let theme: KeyboardTheme
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let isY2K = (theme == .y2kPixel)
+        let isDark = (colorScheme == .dark)
         VStack(spacing: 5) {
             // Mini candidate bar (Option B: smooth system font in both themes)
             HStack(spacing: 8) {
@@ -182,16 +195,16 @@ private struct ThemePreviewCard: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
-                        RoundedRectangle(cornerRadius: isY2K ? 5 : 10)
-                            .fill(isY2K ? Color(red: 1.0, green: 0.96, blue: 0.99) : Color(.secondarySystemBackground))
+                        RoundedRectangle(cornerRadius: isY2K ? 5 : 7, style: .continuous)
+                            .fill(isY2K ? Color(red: 1.0, green: 0.96, blue: 0.99) : (isDark ? Color(red: 0.23, green: 0.24, blue: 0.27) : Color.white))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: isY2K ? 5 : 10)
-                            .stroke(isY2K ? Color(red: 0.95, green: 0.30, blue: 0.65) : Color.orange, lineWidth: 1.2)
+                        RoundedRectangle(cornerRadius: isY2K ? 5 : 7, style: .continuous)
+                            .stroke(isY2K ? Color(red: 0.95, green: 0.30, blue: 0.65) : (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)), lineWidth: isY2K ? 1.2 : 0.75)
                     )
                 Text("今天  可愛")
                     .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.primary)
+                    .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.secondary)
                 Spacer()
                 if isY2K {
                     Text("♥")
@@ -202,31 +215,33 @@ private struct ThemePreviewCard: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: isY2K ? 5 : 8)
-                    .fill(isY2K ? Color(red: 0.97, green: 0.93, blue: 1.0) : Color(.tertiarySystemFill))
+                RoundedRectangle(cornerRadius: isY2K ? 5 : 8, style: .continuous)
+                    .fill(isY2K ? Color(red: 0.97, green: 0.93, blue: 1.0) : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: isY2K ? 5 : 8)
+                RoundedRectangle(cornerRadius: isY2K ? 5 : 8, style: .continuous)
                     .stroke(isY2K ? Color(red: 0.62, green: 0.47, blue: 0.79) : Color.clear, lineWidth: 1)
             )
 
             // Mini key row
             HStack(spacing: 4) {
-                previewKey("注", role: .mode, isY2K: isY2K)
-                previewKey("ㄅㄉㄚ", role: .input, isY2K: isY2K, flex: 1.7)
-                previewKey("@", role: .input, isY2K: isY2K)
-                previewKey(".", role: .input, isY2K: isY2K)
-                previewKey("123", role: .function, isY2K: isY2K)
-                previewKey("↵", role: .action, isY2K: isY2K)
+                previewKey("注", role: .mode, isY2K: isY2K, isDark: isDark)
+                previewKey("ㄅㄉㄚ", role: .input, isY2K: isY2K, isDark: isDark, flex: 1.7)
+                previewKey("@", role: .input, isY2K: isY2K, isDark: isDark)
+                previewKey(".", role: .input, isY2K: isY2K, isDark: isDark)
+                previewKey("123", role: .function, isY2K: isY2K, isDark: isDark)
+                previewKey("↵", role: .action, isY2K: isY2K, isDark: isDark)
             }
         }
         .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(isY2K ? Color(red: 0.90, green: 0.84, blue: 0.97) : Color(.systemGray4))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isY2K
+                      ? Color(red: 0.90, green: 0.84, blue: 0.97)
+                      : (isDark ? Color(red: 0.118, green: 0.122, blue: 0.133) : Color(red: 0.820, green: 0.835, blue: 0.859)))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(isY2K ? Color(red: 0.54, green: 0.33, blue: 0.61) : Color.clear, lineWidth: 1.2)
         )
     }
@@ -234,13 +249,13 @@ private struct ThemePreviewCard: View {
     private enum KeyRole { case input, mode, function, action }
 
     @ViewBuilder
-    private func previewKey(_ label: String, role: KeyRole, isY2K: Bool, flex: CGFloat = 1) -> some View {
+    private func previewKey(_ label: String, role: KeyRole, isY2K: Bool, isDark: Bool, flex: CGFloat = 1) -> some View {
         let fill: Color = {
             if !isY2K {
                 switch role {
-                case .input: return Color(.systemBackground)
-                case .mode, .function: return Color(.systemGray2)
-                case .action: return Color.orange
+                case .input: return isDark ? Color(red: 0.290, green: 0.298, blue: 0.322) : Color.white
+                case .mode, .function: return isDark ? Color(red: 0.188, green: 0.196, blue: 0.220) : Color(red: 0.706, green: 0.733, blue: 0.776)
+                case .action: return Color(red: 0.878, green: 0.427, blue: 0.133)
                 }
             }
             switch role {
@@ -248,6 +263,14 @@ private struct ThemePreviewCard: View {
             case .mode: return Color(red: 0.85, green: 0.72, blue: 0.96)
             case .function: return Color(red: 1.0, green: 0.70, blue: 0.87)
             case .action: return Color(red: 0.95, green: 0.30, blue: 0.65)
+            }
+        }()
+        let ledge: Color = {
+            if isY2K { return .clear }
+            switch role {
+            case .input: return isDark ? Color(red: 0.063, green: 0.067, blue: 0.078) : Color(red: 0.545, green: 0.573, blue: 0.620)
+            case .mode, .function: return isDark ? Color(red: 0.071, green: 0.075, blue: 0.086) : Color(red: 0.494, green: 0.525, blue: 0.580)
+            case .action: return isDark ? Color(red: 0.541, green: 0.220, blue: 0.031) : Color(red: 0.659, green: 0.294, blue: 0.063)
             }
         }()
         let border: Color = {
@@ -260,23 +283,30 @@ private struct ThemePreviewCard: View {
         }()
         let textColor: Color = role == .action
             ? .white
-            : (isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : .primary)
+            : (isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : (isDark ? Color(white: 0.95) : Color(red: 0.067, green: 0.094, blue: 0.153)))
 
         Text(label)
             .font(isY2K && label != "↵"
                   ? .custom(KeyboardChrome.pixelFontPostScriptName, size: 12)
-                  : .system(size: 12, weight: .semibold))
+                  : .system(size: 12, weight: role == .action ? .semibold : .regular))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .foregroundStyle(textColor)
             .frame(maxWidth: .infinity)
             .frame(height: 30)
             .background(
-                RoundedRectangle(cornerRadius: isY2K ? 4 : 6)
-                    .fill(fill)
+                ZStack {
+                    if !isY2K {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(ledge)
+                            .offset(y: 1)
+                    }
+                    RoundedRectangle(cornerRadius: isY2K ? 4 : 6, style: .continuous)
+                        .fill(fill)
+                }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: isY2K ? 4 : 6)
+                RoundedRectangle(cornerRadius: isY2K ? 4 : 6, style: .continuous)
                     .stroke(isY2K ? border : Color.clear, lineWidth: isY2K ? 1.2 : 0)
             )
             .layoutPriority(flex > 1 ? 1 : 0)

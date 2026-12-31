@@ -34,13 +34,15 @@ final class CandidateBarView: UIView {
         // Chip around preeditLabel: visually marks "this is your raw input", distinct
         // from the candidate pills to its right.
         preeditContainer.translatesAutoresizingMaskIntoConstraints = false
-        preeditContainer.layer.cornerRadius = 8
+        preeditContainer.layer.cornerRadius = 7
+        preeditContainer.layer.cornerCurve = .continuous
         preeditContainer.addSubview(preeditLabel)
 
         divider.translatesAutoresizingMaskIntoConstraints = false
 
-        expandButton.setTitle("▼", for: .normal)
-        expandButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        expandButton.setImage(UIImage(systemName: "chevron.down", withConfiguration: symCfg), for: .normal)
+        expandButton.accessibilityLabel = "展開候選字"
         expandButton.translatesAutoresizingMaskIntoConstraints = false
         expandButton.addAction(UIAction { [weak self] _ in
             KeyboardHaptics.keyTap()
@@ -48,8 +50,7 @@ final class CandidateBarView: UIView {
             self?.onToggleExpand?()
         }, for: .touchUpInside)
 
-        dismissButton.setTitle("↓", for: .normal)
-        dismissButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .semibold)
+        dismissButton.setImage(UIImage(systemName: "keyboard.chevron.compact.down", withConfiguration: symCfg), for: .normal)
         dismissButton.translatesAutoresizingMaskIntoConstraints = false
         dismissButton.accessibilityLabel = "隱藏鍵盤"
         dismissButton.addAction(UIAction { [weak self] _ in
@@ -58,7 +59,7 @@ final class CandidateBarView: UIView {
             self?.onDismissKeyboard?()
         }, for: .touchUpInside)
 
-        globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
+        globeButton.setImage(UIImage(systemName: "globe", withConfiguration: symCfg), for: .normal)
         globeButton.accessibilityLabel = "下一個鍵盤"
         globeButton.isHidden = true
 
@@ -166,23 +167,29 @@ final class CandidateBarView: UIView {
             preeditLabel.textColor = UIColor(rgb: 0x4A195B)
             divider.backgroundColor = UIColor(rgb: 0x9D78C9).withAlphaComponent(0.45)
             let buttonTint = UIColor(rgb: 0x6B3480)
-            expandButton.setTitleColor(buttonTint, for: .normal)
-            dismissButton.setTitleColor(buttonTint, for: .normal)
+            expandButton.tintColor = buttonTint
+            dismissButton.tintColor = buttonTint
             globeButton.tintColor = buttonTint
         } else {
-            preeditContainer.backgroundColor = UIColor(white: dark ? 0.30 : 0.68, alpha: 1)
-            preeditLabel.textColor = dark ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.12, alpha: 1)
-            divider.backgroundColor = dark ? UIColor.white.withAlphaComponent(0.15) : UIColor.black.withAlphaComponent(0.15)
-            let buttonTint: UIColor = dark ? .white : .darkGray
-            expandButton.setTitleColor(buttonTint, for: .normal)
-            dismissButton.setTitleColor(buttonTint, for: .normal)
+            preeditContainer.backgroundColor = dark
+                ? UIColor.white.withAlphaComponent(0.09)
+                : UIColor.black.withAlphaComponent(0.07)
+            preeditLabel.textColor = dark ? UIColor(rgb: 0xE2E8F0) : UIColor(rgb: 0x334155)
+            divider.backgroundColor = dark ? UIColor.white.withAlphaComponent(0.10) : UIColor.black.withAlphaComponent(0.09)
+            let buttonTint = dark ? UIColor(rgb: 0xCBD5E1) : UIColor(rgb: 0x475569)
+            expandButton.tintColor = buttonTint
+            dismissButton.tintColor = buttonTint
             globeButton.tintColor = buttonTint
         }
     }
 
     func setExpanded(_ expanded: Bool) {
         isExpanded = expanded
-        expandButton.setTitle(expanded ? "▲" : "▼", for: .normal)
+        let symCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        expandButton.setImage(
+            UIImage(systemName: expanded ? "chevron.up" : "chevron.down", withConfiguration: symCfg),
+            for: .normal
+        )
     }
 
     func setCandidates(_ items: [Candidate], preedit: String, preeditCommitted: String = "", status: String = "") {
@@ -285,18 +292,23 @@ final class CandidateBarView: UIView {
                 btn.layer.borderWidth = isTop ? 1.5 : 1
                 btn.layer.borderColor = (isTop ? KeyboardChrome.y2kAccent : UIColor(rgb: 0xC79CE0)).cgColor
             } else {
-                btn.setTitleColor(KeyboardChrome.keyTitle(for: traits, theme: .classic), for: .normal)
-                btn.backgroundColor = KeyboardChrome.keyFill(for: traits, style: .zhuyin, theme: .classic)
-                btn.layer.borderWidth = isTop ? 1.5 : 1
-                btn.layer.borderColor = (isTop
-                    ? KeyboardChrome.accent
-                    : (dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08))
-                ).cgColor
+                btn.setTitleColor(
+                    isTop
+                        ? (dark ? UIColor(rgb: 0xF8FAFC) : UIColor(rgb: 0x111827))
+                        : (dark ? UIColor(rgb: 0xCBD5E1) : UIColor(rgb: 0x334155)),
+                    for: .normal
+                )
+                btn.backgroundColor = isTop
+                    ? (dark ? UIColor(rgb: 0x3A3D44) : UIColor.white)
+                    : .clear
+                btn.layer.borderWidth = isTop ? 0.75 : 0
+                btn.layer.borderColor = (dark ? UIColor.white.withAlphaComponent(0.12) : UIColor.black.withAlphaComponent(0.08)).cgColor
             }
         }
-        btn.contentEdgeInsets = UIEdgeInsets(top: 6, left: 13, bottom: 6, right: 13)
-        btn.layer.cornerRadius = isY2K ? 8 : 16 // softer retro rounded pills in Y2K
-        if isY2K {
+        btn.contentEdgeInsets = UIEdgeInsets(top: 5, left: 12, bottom: 5, right: 12)
+        btn.layer.cornerRadius = isY2K ? 8 : 8
+        btn.layer.cornerCurve = .continuous
+        if isY2K || !isTop {
             KeyboardChrome.clearKeyShadow(btn.layer)
         } else {
             KeyboardChrome.applyKeyShadow(btn.layer)
