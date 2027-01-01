@@ -66,6 +66,8 @@ enum KeyboardChrome {
     static let y2kAccent = UIColor(rgb: 0xF24DA6)
     /// Exact PostScript name of the bundled subsetted Cubic 11 keycap font.
     static let pixelFontPostScriptName = "Cubic_11"
+    /// Exact PostScript name of the bundled subsetted Pop Gothic Y2K candidate font.
+    static let y2kCandidateFontPostScriptName = "PopGothicCjkTc-Regular"
 
     static var currentTheme: KeyboardTheme {
         AppSettings.shared.keyboardTheme
@@ -79,17 +81,34 @@ enum KeyboardChrome {
 
     private final class FontBundleToken {}
     private static var didAttemptFontRegistration = false
+    private static var didAttemptCandidateFontRegistration = false
     private static let fontLock = NSLock()
 
     static func ensurePixelFontRegistered() {
+        registerBundledFont(
+            resourceName: "T9PixelKeys",
+            postScriptName: pixelFontPostScriptName,
+            flag: &didAttemptFontRegistration
+        )
+    }
+
+    static func ensureCandidateFontRegistered() {
+        registerBundledFont(
+            resourceName: "T9PopGothic",
+            postScriptName: y2kCandidateFontPostScriptName,
+            flag: &didAttemptCandidateFontRegistration
+        )
+    }
+
+    private static func registerBundledFont(resourceName: String, postScriptName: String, flag: inout Bool) {
         fontLock.lock()
         defer { fontLock.unlock() }
-        guard !didAttemptFontRegistration else { return }
-        didAttemptFontRegistration = true
-        if UIFont(name: pixelFontPostScriptName, size: 12) != nil { return }
+        guard !flag else { return }
+        flag = true
+        if UIFont(name: postScriptName, size: 12) != nil { return }
         let bundles = [Bundle(for: FontBundleToken.self), Bundle.main]
         for bundle in bundles {
-            if let url = bundle.url(forResource: "T9PixelKeys", withExtension: "ttf") {
+            if let url = bundle.url(forResource: resourceName, withExtension: "ttf") {
                 var err: Unmanaged<CFError>?
                 if CTFontManagerRegisterFontsForURL(url as CFURL, .process, &err) {
                     return
@@ -108,6 +127,25 @@ enum KeyboardChrome {
         ensurePixelFontRegistered()
         return UIFont(name: pixelFontPostScriptName, size: size)
             ?? .monospacedSystemFont(ofSize: size, weight: .semibold)
+    }
+
+    static func y2kCandidateFont(ofSize size: CGFloat) -> UIFont {
+        ensureCandidateFontRegistered()
+        return UIFont(name: y2kCandidateFontPostScriptName, size: size)
+            ?? .systemFont(ofSize: size, weight: .regular)
+    }
+
+    static func candidateFont(
+        ofSize size: CGFloat,
+        weight: UIFont.Weight = .regular,
+        theme: KeyboardTheme = currentTheme
+    ) -> UIFont {
+        switch theme {
+        case .classic:
+            return .systemFont(ofSize: size, weight: weight)
+        case .y2kPixel:
+            return y2kCandidateFont(ofSize: size)
+        }
     }
 
     static func keyFont(

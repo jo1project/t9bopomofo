@@ -157,7 +157,7 @@ struct KeyboardSettingsView: View {
                             AppSettings.shared.shaolinCatsEnabled = v
                             if v { KeyboardHaptics.keyTap() }
                         }
-                    Text("打字時由 4 色少林袈裟貓以拳腳與折凳敲擊按鍵，連點或長按刪除最多 4 隻四面圍毆；長按選單時貓咪會跟著走。經典與 Y2K 主題皆適用（預設關閉）。")
+                    Text("打字時由 4 色貓咪以拳腳與折凳敲擊按鍵，連點或長按刪除最多 4 隻四面圍毆；經典主題為少林袈裟貓，Y2K 主題換穿大蝴蝶翅膀粉色洋裝並隨機飄出粉紅愛心（預設關閉）。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -171,6 +171,7 @@ struct KeyboardSettingsView: View {
                 selectedTheme = AppSettings.shared.keyboardTheme
                 shaolinCatsOn = AppSettings.shared.shaolinCatsEnabled
                 KeyboardChrome.ensurePixelFontRegistered()
+                KeyboardChrome.ensureCandidateFontRegistered()
                 KeyboardHaptics.prepare()
             }
         }
@@ -187,10 +188,10 @@ private struct ThemePreviewCard: View {
         let isY2K = (theme == .y2kPixel)
         let isDark = (colorScheme == .dark)
         VStack(spacing: 5) {
-            // Mini candidate bar (Option B: smooth system font in both themes)
+            // Mini candidate bar (Classic: system font; Y2K: Pop Gothic)
             HStack(spacing: 8) {
                 Text("你好")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(isY2K ? .custom(KeyboardChrome.y2kCandidateFontPostScriptName, size: 13) : .system(size: 13, weight: .semibold))
                     .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.primary)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -203,7 +204,7 @@ private struct ThemePreviewCard: View {
                             .stroke(isY2K ? Color(red: 0.95, green: 0.30, blue: 0.65) : (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)), lineWidth: isY2K ? 1.2 : 0.75)
                     )
                 Text("今天  可愛")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(isY2K ? .custom(KeyboardChrome.y2kCandidateFontPostScriptName, size: 13) : .system(size: 13, weight: .regular))
                     .foregroundStyle(isY2K ? Color(red: 0.29, green: 0.10, blue: 0.36) : Color.secondary)
                 Spacer()
                 if isY2K {

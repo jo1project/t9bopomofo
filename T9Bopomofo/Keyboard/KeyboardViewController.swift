@@ -144,6 +144,7 @@ final class KeyboardViewController: UIInputViewController {
         englishKeyboard?.applyTheme()
         symbolKeyboard?.applyTheme()
         emojiKeyboard?.applyTheme()
+        catOverlay.applyTheme()
         if mode == .english {
             refreshEnglishSuggestions()
         } else {

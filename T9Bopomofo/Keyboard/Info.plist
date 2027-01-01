@@ -42,6 +42,7 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>T9PixelKeys.ttf</string>
+		<string>T9PopGothic.ttf</string>
 	</array>
 </dict>
 </plist>

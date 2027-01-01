@@ -270,7 +270,7 @@ final class CandidateBarView: UIView {
         let isY2K = theme == .y2kPixel
         if c.source == .llm {
             btn.setTitle("✦ \(c.text)", for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 18, weight: .semibold)
+            btn.titleLabel?.font = KeyboardChrome.candidateFont(ofSize: 18, weight: .semibold, theme: theme)
             if isY2K {
                 btn.setTitleColor(UIColor(rgb: 0x3E2F7A), for: .normal)
                 btn.backgroundColor = UIColor(rgb: 0xE8E4FF)
@@ -283,9 +283,9 @@ final class CandidateBarView: UIView {
                 btn.layer.borderColor = UIColor(red: 0.45, green: 0.68, blue: 0.92, alpha: 1).cgColor
             }
         } else {
-            // Option B: candidate bar & panel always retain smooth iOS system font for readability.
+            // Y2K uses bundled Pop Gothic (大波浪圓體) for candidates; Classic stays crisp system font.
             btn.setTitle(c.text, for: .normal)
-            btn.titleLabel?.font = .systemFont(ofSize: 20, weight: isTop ? .semibold : .regular)
+            btn.titleLabel?.font = KeyboardChrome.candidateFont(ofSize: 20, weight: isTop ? .semibold : .regular, theme: theme)
             if isY2K {
                 btn.setTitleColor(UIColor(rgb: 0x4A195B), for: .normal)
                 btn.backgroundColor = UIColor(rgb: 0xFFF6FC)
@@ -390,6 +390,8 @@ final class CandidatePanelView: UIView {
             CandidateBarView.configurePill(btn, c, isTop: idx == 0, traits: traitCollection)
             btn.layer.cornerRadius = 8
         }
+        packedWidth = -1
+        setNeedsLayout()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -421,6 +423,11 @@ final class CandidatePanelView: UIView {
         var x: CGFloat = 0
         var y: CGFloat = 0
 
+        let theme = KeyboardChrome.currentTheme
+        let fontRegular = KeyboardChrome.candidateFont(ofSize: 20, weight: .regular, theme: theme)
+        let fontTop = KeyboardChrome.candidateFont(ofSize: 20, weight: .semibold, theme: theme)
+        let fontLLM = KeyboardChrome.candidateFont(ofSize: 18, weight: .semibold, theme: theme)
+
         for (idx, c) in items.enumerated() {
             let btn: UIButton
             if idx < pillPool.count {
@@ -440,10 +447,10 @@ final class CandidatePanelView: UIView {
             let font: UIFont
             if c.source == .llm {
                 title = "✦ \(c.text)"
-                font = Self.fontLLM
+                font = fontLLM
             } else {
                 title = c.text
-                font = idx == 0 ? Self.fontTop : Self.fontRegular
+                font = idx == 0 ? fontTop : fontRegular
             }
             let textW = (title as NSString).size(withAttributes: [.font: font]).width
             let w = min(avail, max(minCell, ceil(textW + 28))) // left 14 + right 14 padding

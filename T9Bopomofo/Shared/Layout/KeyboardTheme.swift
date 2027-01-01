@@ -16,7 +16,7 @@ enum KeyboardTheme: String, CaseIterable, Identifiable, Codable {
     var subtitle: String {
         switch self {
         case .classic: return "簡潔現代外觀，自動跟隨淺色／深色模式。"
-        case .y2kPixel: return "復古實體電話按鍵、紫粉立體像素框與點陣字體，候選字保持清晰系統字。"
+        case .y2kPixel: return "復古實體電話按鍵、紫粉立體像素框、點陣按鍵與大波浪圓體候選字。"
         }
     }
 }
