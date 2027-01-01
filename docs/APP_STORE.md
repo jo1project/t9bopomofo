@@ -10,8 +10,10 @@ App Store Connect 各欄位可直接複製。語言：繁體中文（主要）�
 | 副標題（≤30） | 九宮格注音鍵盤，單手打中文 |
 | 類別 | 主要：工具程式；次要：生產力工具 |
 | 價格 | 免費 |
-| 隱私權政策網址 | https://github.com/jo1project/t9bopomofo/blob/main/docs/PRIVACY.md |
-| 支援網址 | https://github.com/jo1project/t9bopomofo/issues |
+| 隱私權政策網址 | https://t9.my1st123.pp.ua/privacy |
+| 支援網址 | https://t9.my1st123.pp.ua/support |
+| 行銷網址 | https://t9.my1st123.pp.ua/ |
+| App Store 網址 | https://apps.apple.com/app/id6809322077 |
 | 版權 | © 2026 jo1project |
 | 裝置 | 僅 iPhone |
 

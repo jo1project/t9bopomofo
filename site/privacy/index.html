@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>隱私權政策 — Jo一個T9注音</title>
+  <meta name="description" content="Jo一個T9注音隱私權政策：開發者不收集任何資料，無帳號、無廣告、無分析 SDK。">
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="stylesheet" href="../assets/style.css?v=1">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">
+        <img src="../assets/img/app-icon.png" width="34" height="34" alt="Jo一個T9注音 App 圖示">
+        <span>Jo一個T9注音</span>
+      </a>
+      <nav class="nav-links" aria-label="主選單">
+        <a href="/">首頁</a>
+        <a href="/privacy" aria-current="page">隱私權</a>
+        <a href="/support">支援</a>
+        <a href="/terms">使用條款</a>
+      </nav>
+      <a class="cta-sm" href="https://apps.apple.com/app/id6809322077" target="_blank" rel="noopener noreferrer">App Store 下載</a>
+    </div>
+  </header>
+
+  <main class="doc-main">
+    <div class="narrow">
+      <div class="doc-head">
+        <h1>隱私權政策</h1>
+        <p class="doc-updated">最後更新：2027 年 1 月 1 日</p>
+      </div>
+
+      <section class="doc-box">
+        <h2>摘要</h2>
+        <ul>
+          <li><strong>開發者不收集任何個人資料。</strong>本 App 沒有帳號、沒有廣告、沒有分析或追蹤 SDK，也沒有開發者自己的伺服器。</li>
+          <li>你輸入的文字、自學詞頻與鍵盤設定<strong>只存在你的裝置上</strong>（以及你自己主動開啟的 iCloud 備份）。</li>
+          <li>只有在你<strong>自行開啟雲端 LLM 聯想並填入自己的 API Key</strong> 時，本 App 才會把少量上文直接傳送到<strong>你指定的 AI 服務</strong>。</li>
+        </ul>
+      </section>
+
+      <section class="doc-box">
+        <h2>本機儲存的資料</h2>
+        <table class="doc-table">
+          <thead>
+            <tr><th>資料項目</th><th>用途</th><th>存放位置</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>選字頻率、前後詞搭配、最近選過的詞</td>
+              <td>讓常用字排在前面，提供下一詞建議</td>
+              <td>裝置上的 App Group 共用空間</td>
+            </tr>
+            <tr>
+              <td>鍵盤設定（外觀主題、貓咪特效、音效、震動、容錯、AI 設定）</td>
+              <td>套用你的使用偏好</td>
+              <td>裝置上的 App Group 共用空間</td>
+            </tr>
+            <tr>
+              <td>自訂雲端 LLM API Key</td>
+              <td>呼叫你自己指定的 AI 服務</td>
+              <td>裝置 Keychain 與 App Group 共用空間</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="margin-top:12px;">上述資料不會傳送給開發者；刪除本 App 後會一併清除。</p>
+      </section>
+
+      <section class="doc-box">
+        <h2>「允許完整取用」的用途</h2>
+        <p>iOS 要求第三方鍵盤開啟「允許完整取用」才能：</p>
+        <ol>
+          <li>讓鍵盤與主 App 共用設定與學習紀錄（App Group）；</li>
+          <li>播放按鍵音效與觸覺震動回饋；</li>
+          <li>在你主動開啟時，連線到你指定的雲端 LLM 服務或同步 iCloud 備份。</li>
+        </ol>
+        <p>不開啟「允許完整取用」也能正常打字與選詞，只是無法使用上述延伸功能。本 App 不會記錄或上傳你的輸入內容。iOS 在所有密碼欄位會自動切換回系統鍵盤，本 App 無法讀取任何密碼欄位。</p>
+      </section>
+
+      <section class="doc-box">
+        <h2>Apple 系統 AI（裝置端離線推論）</h2>
+        <p>在支援 Apple Intelligence 的 iPhone（iOS 26 以上）上，你可以選用 Apple 系統提供的裝置端語言模型進行下一詞聯想。此模式完全在你的 iPhone 本機完成推論，不需 API Key，也不會將上文傳送到開發者或外部伺服器。</p>
+      </section>
+
+      <section class="doc-box">
+        <h2>自訂雲端 LLM 聯想（選用，預設關閉）</h2>
+        <p>開啟後，當你選字上屏時，本 App 會把<strong>游標前最多 24 個字</strong>的上文連同你填寫的 API Key，直接傳送到你在設定中指定的服務網址（例如 OpenAI 相容 API），以取得下一詞建議。</p>
+        <ul>
+          <li>傳輸由你的裝置<strong>直接</strong>連到該服務，不經過開發者的任何伺服器。</li>
+          <li>該服務如何處理資料，依該服務的隱私權政策與你和它的約定為準。</li>
+          <li>你可以隨時在 App 的「AI 聯想」分頁關閉此功能或刪除 API Key。</li>
+        </ul>
+      </section>
+
+      <section class="doc-box">
+        <h2>iCloud 備份（選用，預設關閉）</h2>
+        <p>開啟後，學習紀錄（選字頻率、詞搭配、最近選過的詞）會存到<strong>你自己的 iCloud 帳號</strong>（iCloud 鍵值儲存），供換機還原使用。開發者無法存取你的 iCloud 資料。你也可以改用「匯出 JSON」自行保存備份檔。</p>
+      </section>
+
+      <section class="doc-box">
+        <h2>兒童隱私與政策變更</h2>
+        <p>本 App 不會蓄意收集任何人的個人資料，包括 13 歲以下兒童。若本政策有變更，我們會更新本頁面並調整上方的「最後更新」日期。</p>
+      </section>
+
+      <section class="doc-box">
+        <h2>聯絡我們</h2>
+        <p>對隱私權有任何疑問，歡迎來信 <a href="mailto:lin.aejxjp@gmail.com">lin.aejxjp@gmail.com</a>，或於 <a href="https://github.com/jo1project/t9bopomofo/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> 提出。</p>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>© 2026 Jo一個T9注音</span>
+      <div class="footer-links">
+        <a href="/">首頁</a>
+        <a href="/privacy">隱私權政策</a>
+        <a href="/terms">使用條款</a>
+        <a href="/support">支援與常見問題</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
