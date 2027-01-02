@@ -78,6 +78,7 @@ struct KeyboardSettingsView: View {
     @State private var soundsOn = AppSettings.shared.soundsEnabled
     @State private var selectedTheme = AppSettings.shared.keyboardTheme
     @State private var shaolinCatsOn = AppSettings.shared.shaolinCatsEnabled
+    @State private var y2kKeyEffect = AppSettings.shared.y2kKeyEffect
 
     var body: some View {
         NavigationStack {
@@ -152,14 +153,35 @@ struct KeyboardSettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
 
-                    Toggle("少林貓敲鍵特效", isOn: $shaolinCatsOn)
-                        .onChange(of: shaolinCatsOn) { _, v in
-                            AppSettings.shared.shaolinCatsEnabled = v
-                            if v { KeyboardHaptics.keyTap() }
+                    if selectedTheme == .classic {
+                        Toggle("少林貓敲鍵特效", isOn: $shaolinCatsOn)
+                            .onChange(of: shaolinCatsOn) { _, v in
+                                AppSettings.shared.shaolinCatsEnabled = v
+                                if v { KeyboardHaptics.keyTap() }
+                            }
+                        Text("打字時由 4 色少林袈裟貓以拳腳與折凳敲擊按鍵，連點或長按刪除最多 4 隻四面圍毆（預設關閉）。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("按鍵特效")
+                                .font(.subheadline)
+                            Picker("按鍵特效", selection: $y2kKeyEffect) {
+                                ForEach(Y2KKeyEffect.allCases) { effect in
+                                    Text(effect.displayName).tag(effect)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: y2kKeyEffect) { _, v in
+                                AppSettings.shared.y2kKeyEffect = v
+                                if v != .off { KeyboardHaptics.keyTap() }
+                            }
                         }
-                    Text("打字時由 4 色貓咪以拳腳與折凳敲擊按鍵，連點或長按刪除最多 4 隻四面圍毆；經典主題為少林袈裟貓，Y2K 主題換穿大蝴蝶翅膀粉色洋裝並隨機飄出粉紅愛心（預設關閉）。")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                        Text(y2kEffectFootnote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             .navigationTitle("鍵盤設定")
@@ -170,10 +192,22 @@ struct KeyboardSettingsView: View {
                 soundsOn = AppSettings.shared.soundsEnabled
                 selectedTheme = AppSettings.shared.keyboardTheme
                 shaolinCatsOn = AppSettings.shared.shaolinCatsEnabled
+                y2kKeyEffect = AppSettings.shared.y2kKeyEffect
                 KeyboardChrome.ensurePixelFontRegistered()
                 KeyboardChrome.ensureCandidateFontRegistered()
                 KeyboardHaptics.prepare()
             }
+        }
+    }
+
+    private var y2kEffectFootnote: String {
+        switch y2kKeyEffect {
+        case .off:
+            return "Y2K 主題可在「少林貓咪」與「少女魔法」中擇一啟用，或全部關閉（預設關閉）。"
+        case .shaolinCats:
+            return "Y2K 蝴蝶仙子造型：4 色貓咪換穿大蝴蝶翅膀粉色蕾絲洋裝敲鍵，連點或長按刪除最多 4 隻圍毆並飄出粉紅愛心。"
+        case .magicalGirl:
+            return "千禧像素少女魔法：單擊輕量綻放粉紫／香檳金／冰藍像素星芒與愛心不擋字；連點或長按刪除爆發星星鑰匙、蕾絲愛心盒、天使羽翼、彎月與月紋蝶。"
         }
     }
 }

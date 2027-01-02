@@ -32,6 +32,31 @@ enum AIPredictionMode: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Mutually exclusive key-tap visual effect under the Y2K theme.
+enum Y2KKeyEffect: String, CaseIterable, Identifiable, Codable {
+    case off
+    case shaolinCats
+    case magicalGirl
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .off: return "關閉"
+        case .shaolinCats: return "少林貓咪"
+        case .magicalGirl: return "少女魔法"
+        }
+    }
+}
+
+/// Resolved effective key-tap overlay mode for the currently active theme.
+enum ActiveKeyEffect: Equatable {
+    case off
+    case shaolinClassic
+    case shaolinY2KFairy
+    case magicalGirl
+}
+
 /// Shared settings in App Group (host app + keyboard).
 /// Also mirrors to a JSON file so unsigned / flaky App Group UserDefaults still sync.
 /// API key prefers Keychain; file/UserDefaults keep a non-secret presence flag for diagnostics.
@@ -56,6 +81,7 @@ final class AppSettings: @unchecked Sendable {
         static let soundsEnabled = "settings_sounds_v1"
         static let keyboardTheme = "settings_keyboard_theme_v1"
         static let shaolinCatsEnabled = "settings_shaolin_cats_v1"
+        static let y2kKeyEffect = "settings_y2k_key_effect_v1"
     }
 
     private struct FilePayload: Codable {
@@ -70,11 +96,12 @@ final class AppSettings: @unchecked Sendable {
         var soundsEnabled: Bool
         var keyboardTheme: String
         var shaolinCatsEnabled: Bool
+        var y2kKeyEffect: String
 
         enum CodingKeys: String, CodingKey {
             case aiPredictionMode
             case llmEnabled, llmBaseURL, llmAPIKey, llmModel, iCloudAutoBackup
-            case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled, keyboardTheme, shaolinCatsEnabled
+            case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled, keyboardTheme, shaolinCatsEnabled, y2kKeyEffect
         }
 
         init(
@@ -88,7 +115,8 @@ final class AppSettings: @unchecked Sendable {
             hapticsEnabled: Bool,
             soundsEnabled: Bool,
             keyboardTheme: String,
-            shaolinCatsEnabled: Bool = false
+            shaolinCatsEnabled: Bool = false,
+            y2kKeyEffect: String = Y2KKeyEffect.off.rawValue
         ) {
             self.aiPredictionMode = aiPredictionMode
             self.llmEnabled = llmEnabled
@@ -101,6 +129,7 @@ final class AppSettings: @unchecked Sendable {
             self.soundsEnabled = soundsEnabled
             self.keyboardTheme = keyboardTheme
             self.shaolinCatsEnabled = shaolinCatsEnabled
+            self.y2kKeyEffect = y2kKeyEffect
         }
 
         init(from decoder: Decoder) throws {
@@ -116,6 +145,8 @@ final class AppSettings: @unchecked Sendable {
             soundsEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundsEnabled) ?? true
             keyboardTheme = try c.decodeIfPresent(String.self, forKey: .keyboardTheme) ?? KeyboardTheme.classic.rawValue
             shaolinCatsEnabled = try c.decodeIfPresent(Bool.self, forKey: .shaolinCatsEnabled) ?? false
+            let legacyY2K = shaolinCatsEnabled ? Y2KKeyEffect.shaolinCats.rawValue : Y2KKeyEffect.off.rawValue
+            y2kKeyEffect = try c.decodeIfPresent(String.self, forKey: .y2kKeyEffect) ?? legacyY2K
         }
     }
 
@@ -278,7 +309,7 @@ final class AppSettings: @unchecked Sendable {
         set { update { $0.keyboardTheme = newValue.rawValue } }
     }
 
-    /// 4 Shaolin monk mochi cats tapping effect. Default OFF.
+    /// 4 Shaolin monk mochi cats tapping effect (Classic theme). Default OFF.
     var shaolinCatsEnabled: Bool {
         get {
             reloadFromDiskIfNeeded()
@@ -286,6 +317,37 @@ final class AppSettings: @unchecked Sendable {
             return defaults.bool(forKey: Key.shaolinCatsEnabled)
         }
         set { update { $0.shaolinCatsEnabled = newValue } }
+    }
+
+    /// Mutually exclusive key-tap visual effect under the Y2K theme.
+    /// Defaults to `.shaolinCats` for existing users who previously enabled `shaolinCatsEnabled`.
+    var y2kKeyEffect: Y2KKeyEffect {
+        get {
+            reloadFromDiskIfNeeded()
+            if let fileCache, let effect = Y2KKeyEffect(rawValue: fileCache.y2kKeyEffect) {
+                return effect
+            }
+            if let raw = defaults.string(forKey: Key.y2kKeyEffect),
+               let effect = Y2KKeyEffect(rawValue: raw) {
+                return effect
+            }
+            return defaults.bool(forKey: Key.shaolinCatsEnabled) ? .shaolinCats : .off
+        }
+        set { update { $0.y2kKeyEffect = newValue.rawValue } }
+    }
+
+    /// Resolved effective key-tap overlay mode for the active theme.
+    var activeKeyEffect: ActiveKeyEffect {
+        switch keyboardTheme {
+        case .classic:
+            return shaolinCatsEnabled ? .shaolinClassic : .off
+        case .y2kPixel:
+            switch y2kKeyEffect {
+            case .off: return .off
+            case .shaolinCats: return .shaolinY2KFairy
+            case .magicalGirl: return .magicalGirl
+            }
+        }
     }
 
     var canUseLLM: Bool {
@@ -341,6 +403,7 @@ final class AppSettings: @unchecked Sendable {
             defaults.set(payload.soundsEnabled, forKey: Key.soundsEnabled)
             defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
             defaults.set(payload.shaolinCatsEnabled, forKey: Key.shaolinCatsEnabled)
+            defaults.set(payload.y2kKeyEffect, forKey: Key.y2kKeyEffect)
             // Migrate key from file into Keychain once.
             if payload.llmAPIKey != "•keychain•", !payload.llmAPIKey.isEmpty,
                KeychainStore.get(account: apiKeyAccount) == nil {
@@ -391,7 +454,9 @@ final class AppSettings: @unchecked Sendable {
             soundsEnabled: defaults.object(forKey: Key.soundsEnabled) == nil
                 ? true : defaults.bool(forKey: Key.soundsEnabled),
             keyboardTheme: defaults.string(forKey: Key.keyboardTheme) ?? KeyboardTheme.classic.rawValue,
-            shaolinCatsEnabled: defaults.bool(forKey: Key.shaolinCatsEnabled)
+            shaolinCatsEnabled: defaults.bool(forKey: Key.shaolinCatsEnabled),
+            y2kKeyEffect: defaults.string(forKey: Key.y2kKeyEffect)
+                ?? (defaults.bool(forKey: Key.shaolinCatsEnabled) ? Y2KKeyEffect.shaolinCats.rawValue : Y2KKeyEffect.off.rawValue)
         )
     }
 
@@ -410,6 +475,7 @@ final class AppSettings: @unchecked Sendable {
         defaults.set(payload.soundsEnabled, forKey: Key.soundsEnabled)
         defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
         defaults.set(payload.shaolinCatsEnabled, forKey: Key.shaolinCatsEnabled)
+        defaults.set(payload.y2kKeyEffect, forKey: Key.y2kKeyEffect)
         defaults.synchronize()
         writeFileUnlocked(payload)
         lock.unlock()

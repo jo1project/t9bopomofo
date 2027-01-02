@@ -56,6 +56,10 @@ private final class ShaolinCatSpriteCache {
         catSprites = catSprites.filter { ($0.key >> 6) == keep.rawValue }
     }
 
+    func purgeAll() {
+        catSprites.removeAll()
+    }
+
     var sparkleImage: UIImage { cachedSparkle }
     var heartImages: [UIImage] { cachedHearts }
 
@@ -975,9 +979,14 @@ final class ShaolinCatOverlayView: UIView {
             y: ShaolinCatSpriteCache.origin.y / ShaolinCatSpriteCache.spriteSize.height
         )
     }
-    private var currentCostume: CatCostume {
-        KeyboardChrome.currentTheme == .y2kPixel ? .y2kFairy : .shaolin
+    private var activeCostume: CatCostume? {
+        switch AppSettings.shared.activeKeyEffect {
+        case .shaolinClassic: return .shaolin
+        case .shaolinY2KFairy: return .y2kFairy
+        case .off, .magicalGirl: return nil
+        }
     }
+    private var lastAppliedCostume: CatCostume?
 
     private var activeKeyID: String?
     private var lastKeyCenterX: CGFloat?
@@ -1030,14 +1039,26 @@ final class ShaolinCatOverlayView: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     func applyTheme() {
-        dismissAll(animated: false)
-        cache.purgeCostumes(except: currentCostume)
+        syncEffectIfNeeded()
+    }
+
+    func syncEffectIfNeeded() {
+        let costume = activeCostume
+        if costume != lastAppliedCostume {
+            dismissAll(animated: false)
+            lastAppliedCostume = costume
+        }
+        if let costume {
+            cache.purgeCostumes(except: costume)
+        } else {
+            cache.purgeAll()
+        }
     }
 
     // MARK: - Key Strike & 4-Way Mob Surround
 
     func triggerStrike(keyID: String, keyFrame: CGRect, isRepeat: Bool) {
-        guard AppSettings.shared.shaolinCatsEnabled else {
+        guard let costume = activeCostume else {
             dismissAll(animated: false)
             return
         }
@@ -1053,7 +1074,7 @@ final class ShaolinCatOverlayView: UIView {
             cancelCallout()
         }
 
-        let costume = currentCostume
+        lastAppliedCostume = costume
         let isSameKey = (activeKeyID == keyID) && (now - lastStrikeTimestamp < 0.62) && !mobSlots.isEmpty
         lastStrikeTimestamp = now
 
@@ -1066,7 +1087,7 @@ final class ShaolinCatOverlayView: UIView {
             mobSlots.append(slotObj)
             lastRecruitTimestamp = now
             playStrike(on: slotObj, delay: 0.03)
-            popImpact(at: CGPoint(x: keyFrame.midX, y: keyFrame.midY), intense: false)
+            popImpact(at: CGPoint(x: keyFrame.midX, y: keyFrame.midY), intense: false, costume: costume)
         } else {
             // Same key rapidly tapped or backspace held: recruit up to 4 cats around all 4 sides!
             let canRecruit = mobSlots.count < 4 && (!isRepeat || now - lastRecruitTimestamp >= 0.20)
@@ -1089,7 +1110,7 @@ final class ShaolinCatOverlayView: UIView {
             }
             let jitterX = CGFloat.random(in: -7...7)
             let jitterY = CGFloat.random(in: -5...5)
-            popImpact(at: CGPoint(x: keyFrame.midX + jitterX, y: keyFrame.midY + jitterY), intense: true)
+            popImpact(at: CGPoint(x: keyFrame.midX + jitterX, y: keyFrame.midY + jitterY), intense: true, costume: costume)
         }
 
         lastKeyCenterX = keyFrame.midX
@@ -1099,7 +1120,7 @@ final class ShaolinCatOverlayView: UIView {
     // MARK: - Callout Slide-to-Select Companion
 
     func beginCallout(optionFrame: CGRect, calloutFrame: CGRect) {
-        guard AppSettings.shared.shaolinCatsEnabled else {
+        guard let costume = activeCostume else {
             dismissAll(animated: false)
             return
         }
@@ -1111,7 +1132,7 @@ final class ShaolinCatOverlayView: UIView {
         calloutCatView?.removeFromSuperview()
 
         let kind = nextCatFromBag()
-        let costume = currentCostume
+        lastAppliedCostume = costume
         calloutCatKind = kind
         calloutCatCostume = costume
         // Space above callout? Stand ABOVE facing the user. Near top row? Stand BELOW back-facing!
@@ -1146,7 +1167,7 @@ final class ShaolinCatOverlayView: UIView {
     }
 
     func moveCallout(optionFrame: CGRect, calloutFrame: CGRect) {
-        guard AppSettings.shared.shaolinCatsEnabled, let iv = calloutCatView else { return }
+        guard activeCostume != nil, let iv = calloutCatView else { return }
         let targetX = clampedX(optionFrame.midX)
         let delta = targetX - calloutLastX
         guard abs(delta) > 0.5 else { return }
@@ -1185,7 +1206,7 @@ final class ShaolinCatOverlayView: UIView {
         guard let iv = calloutCatView else { return }
         calloutCatView = nil
         iv.image = cache.image(for: calloutCatKind, view: calloutViewMode, pose: .strike, costume: calloutCatCostume)
-        popImpact(at: CGPoint(x: optionFrame.midX, y: optionFrame.midY), intense: false)
+        popImpact(at: CGPoint(x: optionFrame.midX, y: optionFrame.midY), intense: false, costume: calloutCatCostume)
 
         let sign = calloutFacingSign
         UIView.animate(
@@ -1353,8 +1374,8 @@ final class ShaolinCatOverlayView: UIView {
         }
     }
 
-    private func popImpact(at point: CGPoint, intense: Bool) {
-        if currentCostume == .y2kFairy {
+    private func popImpact(at point: CGPoint, intense: Bool, costume: CatCostume) {
+        if costume == .y2kFairy {
             let count = intense ? Int.random(in: 3...4) : Int.random(in: 2...3)
             popPinkHearts(at: point, count: count)
         } else {
