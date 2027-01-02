@@ -82,6 +82,7 @@ final class AppSettings: @unchecked Sendable {
         static let keyboardTheme = "settings_keyboard_theme_v1"
         static let shaolinCatsEnabled = "settings_shaolin_cats_v1"
         static let y2kKeyEffect = "settings_y2k_key_effect_v1"
+        static let hotwordsEnabled = "settings_hotwords_enabled_v1"
     }
 
     private struct FilePayload: Codable {
@@ -97,11 +98,13 @@ final class AppSettings: @unchecked Sendable {
         var keyboardTheme: String
         var shaolinCatsEnabled: Bool
         var y2kKeyEffect: String
+        var hotwordsEnabled: Bool
 
         enum CodingKeys: String, CodingKey {
             case aiPredictionMode
             case llmEnabled, llmBaseURL, llmAPIKey, llmModel, iCloudAutoBackup
             case fuzzyNeighborEnabled, hapticsEnabled, soundsEnabled, keyboardTheme, shaolinCatsEnabled, y2kKeyEffect
+            case hotwordsEnabled
         }
 
         init(
@@ -116,7 +119,8 @@ final class AppSettings: @unchecked Sendable {
             soundsEnabled: Bool,
             keyboardTheme: String,
             shaolinCatsEnabled: Bool = false,
-            y2kKeyEffect: String = Y2KKeyEffect.off.rawValue
+            y2kKeyEffect: String = Y2KKeyEffect.off.rawValue,
+            hotwordsEnabled: Bool = true
         ) {
             self.aiPredictionMode = aiPredictionMode
             self.llmEnabled = llmEnabled
@@ -130,6 +134,7 @@ final class AppSettings: @unchecked Sendable {
             self.keyboardTheme = keyboardTheme
             self.shaolinCatsEnabled = shaolinCatsEnabled
             self.y2kKeyEffect = y2kKeyEffect
+            self.hotwordsEnabled = hotwordsEnabled
         }
 
         init(from decoder: Decoder) throws {
@@ -147,6 +152,7 @@ final class AppSettings: @unchecked Sendable {
             shaolinCatsEnabled = try c.decodeIfPresent(Bool.self, forKey: .shaolinCatsEnabled) ?? false
             let legacyY2K = shaolinCatsEnabled ? Y2KKeyEffect.shaolinCats.rawValue : Y2KKeyEffect.off.rawValue
             y2kKeyEffect = try c.decodeIfPresent(String.self, forKey: .y2kKeyEffect) ?? legacyY2K
+            hotwordsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hotwordsEnabled) ?? true
         }
     }
 
@@ -167,6 +173,9 @@ final class AppSettings: @unchecked Sendable {
         }
         if defaults.object(forKey: Key.soundsEnabled) == nil {
             defaults.set(true, forKey: Key.soundsEnabled)
+        }
+        if defaults.object(forKey: Key.hotwordsEnabled) == nil {
+            defaults.set(true, forKey: Key.hotwordsEnabled)
         }
     }
 
@@ -350,6 +359,17 @@ final class AppSettings: @unchecked Sendable {
         }
     }
 
+    /// Auto-updating Taiwan hotwords pack (OTA JSON). Default ON.
+    var hotwordsEnabled: Bool {
+        get {
+            reloadFromDiskIfNeeded()
+            if let fileCache { return fileCache.hotwordsEnabled }
+            if defaults.object(forKey: Key.hotwordsEnabled) == nil { return true }
+            return defaults.bool(forKey: Key.hotwordsEnabled)
+        }
+        set { update { $0.hotwordsEnabled = newValue } }
+    }
+
     var canUseLLM: Bool {
         llmEnabled && hasUsableAPIKey
     }
@@ -404,6 +424,7 @@ final class AppSettings: @unchecked Sendable {
             defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
             defaults.set(payload.shaolinCatsEnabled, forKey: Key.shaolinCatsEnabled)
             defaults.set(payload.y2kKeyEffect, forKey: Key.y2kKeyEffect)
+            defaults.set(payload.hotwordsEnabled, forKey: Key.hotwordsEnabled)
             // Migrate key from file into Keychain once.
             if payload.llmAPIKey != "•keychain•", !payload.llmAPIKey.isEmpty,
                KeychainStore.get(account: apiKeyAccount) == nil {
@@ -456,7 +477,9 @@ final class AppSettings: @unchecked Sendable {
             keyboardTheme: defaults.string(forKey: Key.keyboardTheme) ?? KeyboardTheme.classic.rawValue,
             shaolinCatsEnabled: defaults.bool(forKey: Key.shaolinCatsEnabled),
             y2kKeyEffect: defaults.string(forKey: Key.y2kKeyEffect)
-                ?? (defaults.bool(forKey: Key.shaolinCatsEnabled) ? Y2KKeyEffect.shaolinCats.rawValue : Y2KKeyEffect.off.rawValue)
+                ?? (defaults.bool(forKey: Key.shaolinCatsEnabled) ? Y2KKeyEffect.shaolinCats.rawValue : Y2KKeyEffect.off.rawValue),
+            hotwordsEnabled: defaults.object(forKey: Key.hotwordsEnabled) == nil
+                ? true : defaults.bool(forKey: Key.hotwordsEnabled)
         )
     }
 
@@ -476,6 +499,7 @@ final class AppSettings: @unchecked Sendable {
         defaults.set(payload.keyboardTheme, forKey: Key.keyboardTheme)
         defaults.set(payload.shaolinCatsEnabled, forKey: Key.shaolinCatsEnabled)
         defaults.set(payload.y2kKeyEffect, forKey: Key.y2kKeyEffect)
+        defaults.set(payload.hotwordsEnabled, forKey: Key.hotwordsEnabled)
         defaults.synchronize()
         writeFileUnlocked(payload)
         lock.unlock()

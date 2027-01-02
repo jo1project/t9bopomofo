@@ -1,11 +1,71 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import BackgroundTasks
 
 @main
 struct T9BopomofoApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: HotwordsStore.backgroundTaskIdentifier,
+            using: nil
+        ) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            Self.handleHotwordsBackgroundRefresh(refreshTask)
+        }
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                if AppSettings.shared.hotwordsEnabled {
+                    Task.detached(priority: .utility) {
+                        _ = await HotwordsStore.shared.refreshIfNeeded(allowNetwork: true, force: false)
+                    }
+                }
+            case .background:
+                Self.scheduleHotwordsBackgroundRefresh()
+            default:
+                break
+            }
+        }
+    }
+
+    static func scheduleHotwordsBackgroundRefresh() {
+        guard AppSettings.shared.hotwordsEnabled else {
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: HotwordsStore.backgroundTaskIdentifier)
+            return
+        }
+        let request = BGAppRefreshTaskRequest(identifier: HotwordsStore.backgroundTaskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 24 * 60 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+
+    private static func handleHotwordsBackgroundRefresh(_ task: BGAppRefreshTask) {
+        scheduleHotwordsBackgroundRefresh()
+        let work = Task.detached(priority: .utility) {
+            let result = await HotwordsStore.shared.refreshIfNeeded(allowNetwork: true, force: false)
+            switch result {
+            case .updated, .upToDate, .skipped:
+                return true
+            case .failed:
+                return false
+            }
+        }
+        task.expirationHandler = {
+            work.cancel()
+        }
+        Task {
+            let ok = await work.value
+            task.setTaskCompleted(success: ok)
         }
     }
 }
@@ -74,6 +134,9 @@ struct SetupView: View {
 
 struct KeyboardSettingsView: View {
     @State private var fuzzyOn = AppSettings.shared.fuzzyNeighborEnabled
+    @State private var hotwordsOn = AppSettings.shared.hotwordsEnabled
+    @State private var hotwordsStatus = HotwordsStore.shared.statusSummary
+    @State private var hotwordsChecking = false
     @State private var hapticsOn = AppSettings.shared.hapticsEnabled
     @State private var soundsOn = AppSettings.shared.soundsEnabled
     @State private var selectedTheme = AppSettings.shared.keyboardTheme
@@ -93,6 +156,34 @@ struct KeyboardSettingsView: View {
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("輸入")
+                }
+
+                Section {
+                    Toggle("自動更新台灣熱門詞彙", isOn: $hotwordsOn)
+                        .onChange(of: hotwordsOn) { _, v in
+                            AppSettings.shared.hotwordsEnabled = v
+                            T9BopomofoApp.scheduleHotwordsBackgroundRefresh()
+                            if v && HotwordsStore.shared.entryCount == 0 {
+                                checkHotwordsUpdate(force: false)
+                            }
+                        }
+                    HStack {
+                        Text("狀態")
+                        Spacer()
+                        Text(hotwordsStatus)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    Button(hotwordsChecking ? "檢查中…" : "立即檢查更新") {
+                        checkHotwordsUpdate(force: true)
+                    }
+                    .disabled(hotwordsChecking)
+                    Text("每週自動於背景更新公開台灣熱門詞彙檔（免更新 App），僅下載公開詞庫、不上傳任何個人輸入內容。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("網路熱門詞彙")
                 }
 
                 Section {
@@ -188,6 +279,8 @@ struct KeyboardSettingsView: View {
             .onAppear {
                 AppSettings.shared.reloadFromDisk()
                 fuzzyOn = AppSettings.shared.fuzzyNeighborEnabled
+                hotwordsOn = AppSettings.shared.hotwordsEnabled
+                hotwordsStatus = HotwordsStore.shared.statusSummary
                 hapticsOn = AppSettings.shared.hapticsEnabled
                 soundsOn = AppSettings.shared.soundsEnabled
                 selectedTheme = AppSettings.shared.keyboardTheme
@@ -208,6 +301,27 @@ struct KeyboardSettingsView: View {
             return "Y2K 蝴蝶仙子造型：4 色貓咪換穿大蝴蝶翅膀粉色蕾絲洋裝敲鍵，連點或長按刪除最多 4 隻圍毆並飄出粉紅愛心。"
         case .magicalGirl:
             return "千禧像素少女魔法：單擊輕量綻放粉紫／香檳金／冰藍像素星芒與愛心不擋字；連點或長按刪除爆發星星鑰匙、蕾絲愛心盒、天使羽翼、彎月與月紋蝶。"
+        }
+    }
+
+    private func checkHotwordsUpdate(force: Bool) {
+        hotwordsChecking = true
+        hotwordsStatus = "檢查更新中…"
+        Task {
+            let result = await HotwordsStore.shared.refreshIfNeeded(allowNetwork: true, force: force)
+            await MainActor.run {
+                hotwordsChecking = false
+                switch result {
+                case .updated(let version, let count):
+                    hotwordsStatus = "已更新至 \(version)（\(count) 筆）"
+                case .upToDate(let version, let count):
+                    hotwordsStatus = "已是最新：\(version)（\(count) 筆）"
+                case .skipped:
+                    hotwordsStatus = HotwordsStore.shared.statusSummary
+                case .failed(let message):
+                    hotwordsStatus = "更新失敗：\(message)"
+                }
+            }
         }
     }
 }

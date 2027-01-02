@@ -1,0 +1,70 @@
+name: Weekly Taiwan Hotwords Collector
+
+on:
+  schedule:
+    # Every Monday at 02:00 UTC (10:00 AM Taipei time)
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      max_new:
+        description: "Maximum new candidate hotwords to propose"
+        required: false
+        default: "20"
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch Taiwan trending hotwords
+        env:
+          MAX_NEW: ${{ inputs.max_new || '20' }}
+        run: |
+          python3 Scripts/fetch_tw_hotwords.py \
+            --output site/data/hotwords_tw.json \
+            --summary /tmp/hotwords_summary.md \
+            --max-new "$MAX_NEW"
+
+      - name: Validate hotwords pack and tests
+        run: python3 -m unittest Tests/test_hotwords.py -v
+
+      - name: Open or update review PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet site/data/hotwords_tw.json; then
+            echo "No new hotword changes."
+            exit 0
+          fi
+
+          BRANCH="chore/hotwords-weekly"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add site/data/hotwords_tw.json
+          DATE_TAG="$(date -u +%Y-%m-%d)"
+          git commit -m "chore(hotwords): propose weekly Taiwan hotwords ($DATE_TAG)"
+          git push --force-with-lease origin "$BRANCH"
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$EXISTING_PR" ]]; then
+            gh pr edit "$EXISTING_PR" --body-file /tmp/hotwords_summary.md
+            echo "Updated PR #$EXISTING_PR"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(hotwords): 台灣熱門詞彙每週更新 ($DATE_TAG)" \
+              --body-file /tmp/hotwords_summary.md
+          fi

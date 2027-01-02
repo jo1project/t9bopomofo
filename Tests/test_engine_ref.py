@@ -1231,6 +1231,90 @@ def test_context_does_not_overwrite_last_committed() -> None:
     print("context_does_not_overwrite_last_committed OK")
 
 
+def test_taiwan_readings_and_phrases() -> None:
+    """Verify approved Taiwan pronunciations, colloquial variants, and daily phrases rank well."""
+    entries = load_all()
+    by_t9: dict[str, list[tuple[str, str, str, int]]] = {}
+    for e in entries:
+        by_t9.setdefault(e[2], []).append(e)
+
+    def top_candidates(digits: str, tone_marks: list[tuple[int, str]], limit: int = 12) -> list[str]:
+        scored: list[tuple[float, str]] = []
+        for word, reading, t9, weight in by_t9.get(digits, []):
+            syls = [encode_syllable(s) for s in reading.split(" ") if s]
+            tones = "".join(t or "-" for _, t in syls)
+            lengths = [len(d) for d, _ in syls]
+            bonus = tone_score_by_position(tone_marks, tones, lengths, t9) if tone_marks else 0.0
+            scored.append((unigram_score(weight) + bonus, word))
+        scored.sort(key=lambda x: -x[0])
+        out: list[str] = []
+        seen: set[str] = set()
+        for _, w in scored:
+            if w not in seen:
+                seen.add(w)
+                out.append(w)
+            if len(out) >= limit:
+                break
+        return out
+
+    # 儲值 (untoned & toned 69ˊ3ˊ)
+    c_693 = top_candidates("693", [], limit=5)
+    assert "儲值" in c_693, f"儲值 not in top 5 for 693: {c_693}"
+    c_693_toned = top_candidates("693", [(2, "w"), (3, "w")], limit=5)
+    assert "儲值" in c_693_toned, f"儲值 not in top 5 for 69ˊ3ˊ: {c_693_toned}"
+
+    # Single-char Taiwan readings (top 12 with tone)
+    single_checks = [
+        ("儲", "ㄔㄨˊ"),
+        ("播", "ㄅㄛ"),
+        ("俄", "ㄜˋ"),
+        ("坊", "ㄈㄤˇ"),
+        ("蛤", "ㄍㄜˇ"),
+        ("曝", "ㄆㄨˋ"),
+        ("崖", "ㄧㄚˊ"),
+        ("液", "ㄧㄝˋ"),
+    ]
+    for ch, reading in single_checks:
+        d, t = encode_syllable(reading)
+        top = top_candidates(d, [(len(d), t)], limit=12)
+        assert ch in top, f"{ch} ({reading}) not in top 12 for {d} {t}: {top}"
+
+    # Approved phrases (top 5 untoned)
+    phrase_checks = [
+        ("儲值", "ㄔㄨˊ ㄓˊ"),
+        ("直播", "ㄓˊ ㄅㄛ"),
+        ("播放", "ㄅㄛ ㄈㄤˋ"),
+        ("蛤蜊", "ㄍㄜˇ ㄌㄧˋ"),
+        ("蛤蜊", "ㄏㄚˊ ㄇㄚˋ"),
+        ("載具", "ㄗㄞˇ ㄐㄩˋ"),
+        ("下載", "ㄒㄧㄚˋ ㄗㄞˇ"),
+        ("當機", "ㄉㄤˋ ㄐㄧ"),
+        ("咖哩", "ㄍㄚ ㄌㄧˇ"),
+        ("蝦皮", "ㄒㄧㄚ ㄆㄧˊ"),
+        ("統編", "ㄊㄨㄥˇ ㄅㄧㄢ"),
+        ("網購", "ㄨㄤˇ ㄍㄡˋ"),
+        ("店到店", "ㄉㄧㄢˋ ㄉㄠˋ ㄉㄧㄢˋ"),
+        ("群組", "ㄑㄩㄣˊ ㄗㄨˇ"),
+        ("登入", "ㄉㄥ ㄖㄨˋ"),
+        ("驗證碼", "ㄧㄢˋ ㄓㄥˋ ㄇㄚˇ"),
+        ("特休", "ㄊㄜˋ ㄒㄧㄡ"),
+        ("追劇", "ㄓㄨㄟ ㄐㄩˋ"),
+        ("不客氣", "ㄅㄨˋ ㄎㄜˋ ㄑㄧˋ"),
+        ("掰掰", "ㄅㄞ ㄅㄞ"),
+        ("療癒", "ㄌㄧㄠˊ ㄩˋ"),
+        ("台股", "ㄊㄞˊ ㄍㄨˇ"),
+        ("抽血", "ㄔㄡ ㄒㄧㄝˇ"),
+        ("分期", "ㄈㄣ ㄑㄧˊ"),
+        ("曝光", "ㄆㄨˋ ㄍㄨㄤ"),
+    ]
+    for word, reading in phrase_checks:
+        digits = encode_reading(reading)
+        top = top_candidates(digits, [], limit=5)
+        assert word in top, f"{word} ({reading}, {digits}) not in top 5: {top}"
+
+    print("taiwan_readings_and_phrases OK")
+
+
 def main() -> int:
     test_encode_samples()
     test_dict_contains_targets()
@@ -1253,6 +1337,7 @@ def main() -> int:
     test_log_prob_no_negative_penalty_inversion()
     test_tone_sandhi_tolerance()
     test_taiwan_daily_sentence_accuracy()
+    test_taiwan_readings_and_phrases()
     test_context_does_not_overwrite_last_committed()
     test_partial_commit_keeps_remainder()
     test_partial_commit_shifts_exact_tokens()

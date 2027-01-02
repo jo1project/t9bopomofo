@@ -14,6 +14,7 @@ final class InputEngine: ObservableObject {
 
     private let lexicon = DictionaryLoader()
     private let userLexicon: UserLexicon
+    private let hotwords = HotwordsStore.shared
     private var ngram: MappedNGram?
     /// Each tone key press, tagged with `composingDigits.count` at the moment it was pressed —
     /// lets tone scoring match a press to the exact syllable it was meant for (by digit
@@ -507,7 +508,7 @@ final class InputEngine: ObservableObject {
         // string-building allocations per keystroke.
         var fullHits: [(entry: LexiconEntry, score: Double, boost: Double)] = []
         var partialHits: [(entry: LexiconEntry, coverage: Int, score: Double, boost: Double)] = []
-        let allSpans = userLexicon.phrases(forPrefixOf: digits) + lexicon.prefixSpans(of: digits)
+        let allSpans = userLexicon.phrases(forPrefixOf: digits) + hotwords.phrases(forPrefixOf: digits) + lexicon.prefixSpans(of: digits)
         for (span, entries) in allSpans {
             let coverage = span.utf8.count
             for e in entries where !violatesExactTokens(e.reading) {
@@ -569,7 +570,7 @@ final class InputEngine: ObservableObject {
             hasToneInSpan: { [toneMarks] start, end in
                 toneMarks.contains { $0.digits > start && $0.digits <= end }
             },
-            extraEntries: { span in userLexicon.phrases(exact: span) },
+            extraEntries: { [userLexicon, hotwords] span in userLexicon.phrases(exact: span) + hotwords.phrases(exact: span) },
             transitionBonus: { [ngram, userLexicon] prev2, prev1, curr in
                 (ngram?.score(prev2: prev2, prev1: prev1, word: curr) ?? 0)
                     + userLexicon.bigramBoost(previous: prev1, word: curr)

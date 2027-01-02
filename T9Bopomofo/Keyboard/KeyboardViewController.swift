@@ -132,6 +132,11 @@ final class KeyboardViewController: UIInputViewController {
         applyThemeIfNeeded()
         syncEffectIfNeeded()
         KeyboardHaptics.prepare()
+        if AppSettings.shared.hotwordsEnabled, hasFullAccess {
+            Task.detached(priority: .utility) {
+                _ = await HotwordsStore.shared.refreshIfNeeded(allowNetwork: true, force: false)
+            }
+        }
         if mode == .english {
             refreshEnglishSuggestions()
         } else if !engine.isComposing {
